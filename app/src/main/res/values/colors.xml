@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#E2E7F0</color>
+    <color name="purple_200">#FF78C9BE</color>
+    <color name="purple_500">#FF58B2A6</color>
+    <color name="purple_700">#FF007A70</color>
+    <color name="teal_200">#FFF1A193</color>
+    <color name="teal_700">#FFB85F52</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFF0F3FB</color>
+    <color name="galleria_primary">#FF58B2A6</color>
+    <color name="galleria_secondary">#FFE88B7A</color>
+    <color name="galleria_tertiary">#FFA2CDC5</color>
+    <color name="galleria_neutral">#FF1E232A</color>
+    <color name="galleria_background">#FFF0F3FB</color>
+</resources>

@@ -1,0 +1,10 @@
+package com.bytecoder.galleria.data.repository
+
+import android.net.Uri
+import com.bytecoder.galleria.data.datasource.local.MediaFileOperationsDataSource
+import com.bytecoder.galleria.domain.repository.MediaFileOperationsRepository
+
+class MediaFileOperationsRepositoryImpl(private val dataSource: MediaFileOperationsDataSource) : MediaFileOperationsRepository {
+    override suspend fun copyToFolder(source: Uri, destinationRelativePath: String): Uri? = dataSource.copyToFolder(source, destinationRelativePath)
+    override suspend fun moveToFolder(source: Uri, destinationRelativePath: String): Uri? = dataSource.moveToFolder(source, destinationRelativePath)
+}

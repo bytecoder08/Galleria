@@ -10,9 +10,8 @@ fun VideoViewerScreen(
     appContainer: AppContainer,
     mediaId: Long,
     onBack: () -> Unit,
-    onDetails: () -> Unit,
-    onShare: () -> Unit,
-    onEdit: () -> Unit,
-    onWallpaper: () -> Unit,
-    onAddToAlbum: () -> Unit,
-) = ViewerRoute(appContainer, mediaId, onBack, onDetails, onShare, onEdit, onWallpaper, onAddToAlbum)
+    onDetails: (Long) -> Unit,
+    onEdit: (Long) -> Unit,
+    onUseAs: (Long) -> Unit,
+    onAddTo: (Long) -> Unit,
+) = ViewerRoute(appContainer, mediaId, onBack, onDetails, onEdit, onUseAs, onAddTo)

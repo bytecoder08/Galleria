@@ -50,7 +50,6 @@ import com.bytecoder.galleria.data.repository.ListDisplayPreferencesRepositoryIm
 import com.bytecoder.galleria.data.datasource.local.WallpaperDataSource
 import com.bytecoder.galleria.data.repository.WallpaperRepositoryImpl
 import com.bytecoder.galleria.domain.usecase.GetAlbumsUseCase
-import com.bytecoder.galleria.domain.usecase.GetFoldersUseCase
 import com.bytecoder.galleria.domain.usecase.GetCollectionMediaUseCase
 import com.bytecoder.galleria.domain.usecase.SearchMediaUseCase
 import com.bytecoder.galleria.domain.usecase.GetRecentMediaUseCase
@@ -88,7 +87,7 @@ import com.bytecoder.galleria.data.mapper.DuplicateSummaryMapper
 class AppContainer(context: Context) {
     val viewerSession = ViewerSession()
     val mediaClipboard = MediaClipboard()
-    private val mediaRepository: MediaRepository = MediaRepositoryImpl(
+    val mediaRepository: MediaRepository = MediaRepositoryImpl(
         mediaStoreDataSource = MediaStoreDataSource(context.contentResolver),
         mediaItemMapper = MediaItemMapper(),
     )
@@ -119,7 +118,7 @@ class AppContainer(context: Context) {
         ),
     )
 
-    private val appLockRepository: AppLockRepository = AppLockRepositoryImpl(
+    val appLockRepository: AppLockRepository = AppLockRepositoryImpl(
         AppLockPreferencesDataSource(context.getSharedPreferences("app_lock", Context.MODE_PRIVATE)),
     )
 
@@ -138,7 +137,7 @@ class AppContainer(context: Context) {
         mapper = DuplicateSummaryMapper(),
     )
 
-    private val vaultRepository: VaultRepository = VaultRepositoryImpl(
+    val vaultRepository: VaultRepository = VaultRepositoryImpl(
         EncryptedVaultDataSource(context.getSharedPreferences("vault", Context.MODE_PRIVATE)),
     )
 
@@ -157,7 +156,7 @@ class AppContainer(context: Context) {
         context.getSharedPreferences("list_display_preferences", Context.MODE_PRIVATE),
     )
 
-    val getRecentMediaUseCase = GetRecentMediaUseCase(mediaRepository, mediaStateRepository)
+    val getRecentMediaUseCase = GetRecentMediaUseCase(mediaRepository, mediaStateRepository, vaultRepository)
     val getMediaItemUseCase = GetMediaItemUseCase(mediaRepository)
     val getMediaMetadataUseCase = GetMediaMetadataUseCase(MediaMetadataRepositoryImpl(MediaMetadataDataSource(context.contentResolver)))
     val exportEditedImageUseCase = ExportEditedImageUseCase(MediaEditorRepositoryImpl(MediaEditorDataSource(context.contentResolver)))
@@ -167,15 +166,15 @@ class AppContainer(context: Context) {
     val permanentlyDeleteMediaUseCase = PermanentlyDeleteMediaUseCase(mediaRepository)
     val setWallpaperUseCase = SetWallpaperUseCase(WallpaperRepositoryImpl(WallpaperDataSource(context)))
     val getAlbumsUseCase = GetAlbumsUseCase(mediaCollectionRepository)
-    val getFoldersUseCase = GetFoldersUseCase(mediaCollectionRepository)
-    val getCollectionMediaUseCase = GetCollectionMediaUseCase(mediaRepository)
-    val searchMediaUseCase = SearchMediaUseCase(mediaRepository, mediaStateRepository)
+    val getCollectionMediaUseCase = GetCollectionMediaUseCase(mediaRepository, vaultRepository)
+    val searchMediaUseCase = SearchMediaUseCase(mediaRepository, mediaStateRepository, vaultRepository)
     val getStorageSummaryUseCase = GetStorageSummaryUseCase(storageRepository)
     val createAlbumUseCase = CreateAlbumUseCase(mediaCollectionRepository)
     val renameAlbumUseCase = RenameAlbumUseCase(mediaCollectionRepository)
     val deleteAlbumUseCase = DeleteAlbumUseCase(mediaCollectionRepository)
     val getMediaStateCollectionUseCase = GetMediaStateCollectionUseCase(mediaStateRepository)
     val setMediaStateUseCase = SetMediaStateUseCase(mediaStateRepository)
+    val purgeExpiredRecycleBinItemsUseCase = com.bytecoder.galleria.domain.usecase.PurgeExpiredRecycleBinItemsUseCase(mediaStateRepository)
     val setAppLockPinUseCase = SetAppLockPinUseCase(appLockRepository)
     val verifyAppLockPinUseCase = VerifyAppLockPinUseCase(appLockRepository)
     val hasAppLockPin: Boolean get() = appLockRepository.hasPin()

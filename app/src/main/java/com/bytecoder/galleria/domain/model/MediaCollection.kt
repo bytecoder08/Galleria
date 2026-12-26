@@ -1,7 +1,9 @@
 package com.bytecoder.galleria.domain.model
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 
+@Immutable
 data class MediaCollection(
     val id: String,
     val title: String,

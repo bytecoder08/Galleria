@@ -1,8 +1,7 @@
 package com.bytecoder.galleria.domain.repository
 
-import com.bytecoder.galleria.domain.model.LocalProfile
 import android.net.Uri
-import android.graphics.Bitmap
+import com.bytecoder.galleria.domain.model.LocalProfile
 import kotlinx.coroutines.flow.Flow
 
 interface ProfileRepository {
@@ -10,7 +9,7 @@ interface ProfileRepository {
     fun updateName(name: String)
     fun updatePhoto(path: String)
     fun removePhoto()
-    suspend fun loadPreview(sourceUri: Uri): Bitmap?
+    suspend fun loadPreview(sourceUri: Uri): Any?
     suspend fun cropAndSavePhoto(
         sourceUri: Uri,
         rotationDegrees: Int,

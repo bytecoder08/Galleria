@@ -15,6 +15,8 @@ data class EditMediaUiState(
     val item: MediaItem? = null,
     val brightness: Float = 0.5f,
     val contrast: Float = 0.5f,
+    val rotationDegrees: Int = 0,
+    val flipHorizontal: Boolean = false,
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val saved: Boolean = false,
@@ -24,6 +26,9 @@ data class EditMediaUiState(
 sealed interface EditMediaEvent {
     data class BrightnessChanged(val value: Float) : EditMediaEvent
     data class ContrastChanged(val value: Float) : EditMediaEvent
+    data object RotateLeft : EditMediaEvent
+    data object RotateRight : EditMediaEvent
+    data object ToggleFlipHorizontal : EditMediaEvent
     data object Reset : EditMediaEvent
     data object Save : EditMediaEvent
 }
@@ -48,7 +53,10 @@ class EditMediaViewModel(
         when (event) {
             is EditMediaEvent.BrightnessChanged -> _uiState.value = _uiState.value.copy(brightness = event.value, saved = false, errorMessage = null)
             is EditMediaEvent.ContrastChanged -> _uiState.value = _uiState.value.copy(contrast = event.value, saved = false, errorMessage = null)
-            EditMediaEvent.Reset -> _uiState.value = _uiState.value.copy(brightness = 0.5f, contrast = 0.5f, saved = false, errorMessage = null)
+            EditMediaEvent.RotateLeft -> _uiState.value = _uiState.value.copy(rotationDegrees = (_uiState.value.rotationDegrees - 90) % 360, saved = false, errorMessage = null)
+            EditMediaEvent.RotateRight -> _uiState.value = _uiState.value.copy(rotationDegrees = (_uiState.value.rotationDegrees + 90) % 360, saved = false, errorMessage = null)
+            EditMediaEvent.ToggleFlipHorizontal -> _uiState.value = _uiState.value.copy(flipHorizontal = !_uiState.value.flipHorizontal, saved = false, errorMessage = null)
+            EditMediaEvent.Reset -> _uiState.value = _uiState.value.copy(brightness = 0.5f, contrast = 0.5f, rotationDegrees = 0, flipHorizontal = false, saved = false, errorMessage = null)
             EditMediaEvent.Save -> save()
         }
     }
@@ -59,7 +67,7 @@ class EditMediaViewModel(
         if (current.isSaving) return
         _uiState.value = current.copy(isSaving = true, errorMessage = null)
         viewModelScope.launch {
-            val output = exportEditedImage(item.uri, current.brightness, current.contrast)
+            val output = exportEditedImage(item.uri, current.brightness, current.contrast, current.rotationDegrees, current.flipHorizontal)
             _uiState.value = _uiState.value.copy(
                 isSaving = false,
                 saved = output != null,

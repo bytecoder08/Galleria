@@ -7,6 +7,7 @@ import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaMetadata
 import com.bytecoder.galleria.domain.usecase.GetMediaItemUseCase
 import com.bytecoder.galleria.domain.usecase.GetMediaMetadataUseCase
+import com.bytecoder.galleria.domain.usecase.SetWallpaperUseCase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,7 @@ class MediaMetadataViewModel(
     mediaId: Long,
     getMediaItem: GetMediaItemUseCase,
     private val getMediaMetadata: GetMediaMetadataUseCase,
+    private val setWallpaperUseCase: SetWallpaperUseCase? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(MediaMetadataUiState())
     val uiState: StateFlow<MediaMetadataUiState> = _uiState.asStateFlow()
@@ -35,13 +37,22 @@ class MediaMetadataViewModel(
             }
         }
     }
+
+    fun setWallpaper(uriString: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val success = setWallpaperUseCase?.invoke(uriString) ?: false
+            onResult(success)
+        }
+    }
 }
 
 class MediaMetadataViewModelFactory(
     private val mediaId: Long,
     private val getMediaItem: GetMediaItemUseCase,
     private val getMediaMetadata: GetMediaMetadataUseCase,
+    private val setWallpaperUseCase: SetWallpaperUseCase? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T = MediaMetadataViewModel(mediaId, getMediaItem, getMediaMetadata) as T
+    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+        MediaMetadataViewModel(mediaId, getMediaItem, getMediaMetadata, setWallpaperUseCase) as T
 }

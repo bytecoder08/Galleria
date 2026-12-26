@@ -16,10 +16,21 @@ import com.bytecoder.galleria.core.ui.components.AppLogo
 
 @Composable
 fun OnboardingScreen(onContinue: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
         AppLogo(modifier = Modifier.size(96.dp))
         Text("Galleria", style = MaterialTheme.typography.displaySmall)
-        Text("A calmer way to explore your memories", modifier = Modifier.padding(top = 12.dp, bottom = 28.dp))
-        Button(onClick = onContinue) { Text("Get started") }
+        Text(
+            text = "Memories unlocked",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 12.dp, bottom = 28.dp),
+        )
+        Button(onClick = onContinue) {
+            Text("Get started")
+        }
     }
 }

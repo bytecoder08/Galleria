@@ -8,15 +8,15 @@ import com.bytecoder.galleria.domain.repository.MediaRepository
 import com.bytecoder.galleria.domain.repository.MediaStateRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class MediaVisibilityUseCaseTest {
+class GetRecentMediaUseCaseTest {
     private val visible = media(1L, "visible.jpg")
     private val archived = media(2L, "archived.jpg")
     private val recycled = media(3L, "recycled.jpg")
@@ -64,6 +64,7 @@ class MediaVisibilityUseCaseTest {
     private class FakeMediaRepository(private val values: List<MediaItem>) : MediaRepository {
         override fun observeRecentMedia(): Flow<List<MediaItem>> = flowOf(values)
         override fun observeMediaInCollection(collectionName: String): Flow<List<MediaItem>> = flowOf(values)
+        override fun observeMediaInFolder(folderPath: String): Flow<List<MediaItem>> = flowOf(values)
         override fun searchMedia(query: String): Flow<List<MediaItem>> = flowOf(values.filter { it.displayName.contains(query.removePrefix(".")) })
         override suspend fun deleteMedia(uri: Uri): Boolean = true
     }
@@ -73,5 +74,6 @@ class MediaVisibilityUseCaseTest {
         override fun observeCollection(state: MediaState): Flow<List<MediaItem>> = flowOf(emptyList())
         override fun observeStates(): Flow<Map<String, Set<Long>>> = values
         override suspend fun setState(mediaId: Long, state: MediaState, enabled: Boolean) = Unit
+        override suspend fun purgeExpiredRecycleBinItems() = Unit
     }
 }

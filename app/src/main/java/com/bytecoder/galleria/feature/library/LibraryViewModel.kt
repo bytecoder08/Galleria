@@ -33,8 +33,29 @@ class LibraryViewModel(
         viewModelScope.launch { setMediaState(itemId, MediaState.RECYCLE_BIN, false) }
     }
 
-    fun permanentlyDelete(uri: android.net.Uri) {
-        viewModelScope.launch { permanentlyDeleteMedia(uri) }
+    fun clearRecycleBinStates(ids: Collection<Long>) {
+        viewModelScope.launch {
+            ids.forEach { id -> setMediaState(id, MediaState.RECYCLE_BIN, false) }
+        }
+    }
+
+    fun permanentlyDelete(id: Long, uri: android.net.Uri) {
+        viewModelScope.launch {
+            if (permanentlyDeleteMedia(uri)) {
+                setMediaState(id, MediaState.RECYCLE_BIN, false)
+            }
+        }
+    }
+
+    fun emptyRecycleBin() {
+        val currentMedia = _uiState.value.media
+        viewModelScope.launch {
+            currentMedia.forEach { item ->
+                if (permanentlyDeleteMedia(item.uri)) {
+                    setMediaState(item.id, MediaState.RECYCLE_BIN, false)
+                }
+            }
+        }
     }
 
     init {

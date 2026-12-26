@@ -1,23 +1,19 @@
 package com.bytecoder.galleria.core.ui.components
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.PhotoAlbum
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 data class AppNavigationItem(val route: String, val label: String, val symbol: String)
@@ -42,11 +38,10 @@ fun AppBottomBar(
                         imageVector = when (item.route) {
                             "recent" -> Icons.Default.Schedule
                             "albums" -> Icons.Default.PhotoLibrary
-                            "folders" -> Icons.Default.Folder
                             else -> Icons.Default.Widgets
                         },
                         contentDescription = item.label,
-                        modifier = androidx.compose.ui.Modifier.size(21.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 },
                 label = { Text(item.label) },

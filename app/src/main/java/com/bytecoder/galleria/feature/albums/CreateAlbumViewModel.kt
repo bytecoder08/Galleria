@@ -29,6 +29,10 @@ class CreateAlbumViewModel(private val createAlbum: CreateAlbumUseCase) : ViewMo
                 .onFailure { error -> _uiState.value = CreateAlbumUiState(errorMessage = error.message ?: "Unable to create album") }
         }
     }
+
+    fun reset() {
+        _uiState.value = CreateAlbumUiState()
+    }
 }
 
 class CreateAlbumViewModelFactory(private val createAlbum: CreateAlbumUseCase) : ViewModelProvider.Factory {

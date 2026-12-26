@@ -1,49 +1,52 @@
 package com.bytecoder.galleria.feature.recent
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.saveable.rememberSaveable
-import com.bytecoder.galleria.feature.recent.component.RecentMediaGrid
-import com.bytecoder.galleria.feature.recent.component.RecentViewControls
-import com.bytecoder.galleria.feature.recent.component.MediaTypeSwitcher
-import com.bytecoder.galleria.feature.recent.component.SelectionMediaTypeSwitcher
-import com.bytecoder.galleria.core.ui.components.AppEmptyState
-import com.bytecoder.galleria.core.ui.components.AppGalleryTopBar
-import com.bytecoder.galleria.core.ui.components.AppLoadingState
-import com.bytecoder.galleria.core.ui.components.AppErrorState
-import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
-import com.bytecoder.galleria.core.ui.components.AppSelectionActionBar
-import com.bytecoder.galleria.core.ui.components.AppModalBottomSheet
-import com.bytecoder.galleria.core.ui.components.SortOptionsSheetContent
-import com.bytecoder.galleria.domain.model.MediaItem
-import com.bytecoder.galleria.core.di.AppContainer
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import android.annotation.SuppressLint
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import kotlin.math.abs
-import com.bytecoder.galleria.domain.model.LocalProfile
-import com.bytecoder.galleria.domain.model.MediaState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import android.content.Intent
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bytecoder.galleria.core.di.AppContainer
+import com.bytecoder.galleria.core.permissions.MediaPermissionManager
+import com.bytecoder.galleria.core.ui.components.AppEmptyState
+import com.bytecoder.galleria.core.ui.components.AppErrorState
+import com.bytecoder.galleria.core.ui.components.AppGalleryTopBar
+import com.bytecoder.galleria.core.ui.components.AppLoadingState
+import com.bytecoder.galleria.core.ui.components.AppModalBottomSheet
+import com.bytecoder.galleria.core.ui.components.AppSelectionActionBar
+import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
+import com.bytecoder.galleria.core.ui.components.AppSortOptionsSheet
+import com.bytecoder.galleria.domain.model.LocalProfile
+import com.bytecoder.galleria.domain.model.MediaItem
+import com.bytecoder.galleria.domain.model.MediaState
+import com.bytecoder.galleria.feature.recent.component.MediaTypeSwitcher
+import com.bytecoder.galleria.feature.recent.component.RecentMediaGrid
+import com.bytecoder.galleria.feature.recent.component.RecentViewControls
+import com.bytecoder.galleria.feature.viewer.shareMultipleMediaWithSystemSheet
 import kotlinx.coroutines.launch
 
 @androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,14 +56,19 @@ fun RecentRoute(
     profile: LocalProfile,
     onOpenSearch: () -> Unit,
     onOpenViewer: (MediaItem) -> Unit,
-    onMediaLongPressed: (MediaItem) -> Unit,
-    onAddSelectedToAlbum: (Set<Long>) -> Unit,
-    onSelectionModeChanged: (Boolean) -> Unit,
-    onProfileItemSelected: (String) -> Unit,
-    onRequestPermission: () -> Unit,
+    onMediaLongPressed: (MediaItem) -> Unit = {},
+    onAddSelectedToAlbum: (Set<Long>) -> Unit = {},
+    onSelectionModeChanged: (Boolean) -> Unit = {},
+    onProfileItemSelected: (String) -> Unit = {},
+    onRequestPermission: () -> Unit = {},
 ) {
     val viewModel: RecentViewModel = viewModel(
-        factory = RecentViewModelFactory(appContainer.getRecentMediaUseCase, appContainer.listDisplayPreferencesRepository),
+        factory = RecentViewModelFactory(
+            appContainer.getRecentMediaUseCase,
+            appContainer.listDisplayPreferencesRepository,
+            appContainer.setMediaStateUseCase,
+            appContainer.mediaClipboard,
+        ),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     RecentScreen(
@@ -82,6 +90,7 @@ fun RecentRoute(
     )
 }
 
+@SuppressLint("UnusedContentLambdaTargetStateParameter")
 @androidx.compose.material3.ExperimentalMaterial3Api
 @Composable
 fun RecentScreen(
@@ -105,31 +114,41 @@ fun RecentScreen(
     var mediaFilter by rememberSaveable { mutableStateOf("Photos") }
     var sortOrder by rememberSaveable { mutableStateOf(initialSort) }
     var showSortSheet by rememberSaveable { mutableStateOf(false) }
-    var selectedIds by rememberSaveable { mutableStateOf<Set<Long>>(emptySet()) }
-    var selectionMoreExpanded by rememberSaveable { mutableStateOf(false) }
-    var selectionToolbarMoreExpanded by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectionToolbarMoreExpanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val hasMediaAccess = remember(context) { MediaPermissionManager.hasMediaAccess(context) }
     LaunchedEffect(sortOrder) { onEvent(RecentEvent.SortChanged(sortOrder)) }
-    val visibleMedia = uiState.media.filter { item ->
-        when (mediaFilter) {
-            "All" -> true
-            "Videos" -> item.mimeType?.startsWith("video/") == true
-            "GIFs" -> item.mimeType.equals("image/gif", ignoreCase = true)
-            else -> item.mimeType?.startsWith("image/") == true
+    val visibleMedia = remember(uiState.media, mediaFilter) {
+        uiState.media.filter { item ->
+            when (mediaFilter) {
+                "All" -> true
+                "Videos" -> item.mimeType?.startsWith("video/") == true
+                "GIFs" -> item.mimeType.equals("image/gif", ignoreCase = true)
+                else -> item.mimeType?.startsWith("image/") == true
+            }
         }
     }
     val selectionMode = selectedIds.isNotEmpty()
-    LaunchedEffect(selectionMode) { onSelectionModeChanged(selectionMode) }
-    val selectedMedia = uiState.media.filter { it.id in selectedIds }
+    LaunchedEffect(selectionMode) {
+        onSelectionModeChanged(selectionMode)
+        if (!selectionMode) {
+            selectionToolbarMoreExpanded = false
+        }
+    }
+    BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
+    val selectedMedia = remember(uiState.media, selectedIds) {
+        uiState.media.filter { it.id in selectedIds }
+    }
     fun toggleSelection(item: MediaItem) {
         selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
     }
     fun applyState(state: MediaState) {
-        scope.launch { selectedIds.forEach { appContainer.setMediaStateUseCase(it, state, true) } }
+        onEvent(RecentEvent.ApplyMediaState(selectedIds, state))
     }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.weight(1f)) {
         if (selectionMode) {
             AppSelectionToolbar(
                 selectedCount = selectedIds.size,
@@ -138,98 +157,138 @@ fun RecentScreen(
                 onCancel = { selectedIds = emptySet() },
                 onSelectAll = { selectedIds = visibleMedia.map { it.id }.toSet() },
                 onClearSelection = { selectedIds = emptySet() },
+                onCopy = {
+                    val uris = selectedMedia.map { it.uri }
+                    onEvent(RecentEvent.CopyToClipboard(uris))
+                    Toast.makeText(context, "Copied ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
+                    selectedIds = emptySet()
+                },
+                onMove = {
+                    val uris = selectedMedia.map { it.uri }
+                    onEvent(RecentEvent.CutToClipboard(uris))
+                    Toast.makeText(context, "Cut ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
+                    selectedIds = emptySet()
+                },
+                onAddToAlbum = {
+                    val ids = selectedIds
+                    selectedIds = emptySet()
+                    onAddSelectedToAlbum(ids)
+                },
+                onMoveToVault = {
+                    val ids = selectedIds
+                    selectedIds = emptySet()
+                    scope.launch {
+                        ids.forEach { id -> appContainer.addMediaToVaultUseCase(id) }
+                        Toast.makeText(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT).show()
+                    }
+                },
             )
         } else {
             AppGalleryTopBar(title = "Galleria", onSearch = onOpenSearch, onProfileItemSelected = onProfileItemSelected, profile = profile)
-        }
-        if (selectionMode) {
-            SelectionMediaTypeSwitcher(selected = mediaFilter, onSelected = { mediaFilter = it })
-        } else {
-            MediaTypeSwitcher(selected = mediaFilter, onSelected = { mediaFilter = it })
-        }
-        if (!selectionMode) {
             RecentViewControls(columns = gridColumns, onToggleGrid = {
                 gridColumns = when (gridColumns) { 3 -> 4; 4 -> 5; else -> 3 }
                 onSaveColumns(gridColumns)
             }, onSort = { showSortSheet = true })
         }
-        Box(
-            Modifier.weight(1f).pointerInput(mediaFilter) {
-                var dragDistance = 0f
-                detectHorizontalDragGestures(
-                    onHorizontalDrag = { _, amount -> dragDistance += amount },
-                    onDragEnd = {
-                        if (abs(dragDistance) >= 72f) {
-                            mediaFilter = if (dragDistance < 0f) "Videos" else "Photos"
-                        }
-                        dragDistance = 0f
-                    },
-                    onDragCancel = { dragDistance = 0f },
-                )
-            },
-        ) {
-            when {
-                uiState.isLoading -> AppLoadingState(message = "Loading your memories…")
-                uiState.errorMessage != null -> AppErrorState("Gallery unavailable", uiState.errorMessage, onRetry = onRequestPermission)
-                visibleMedia.isEmpty() -> AppEmptyState("Your gallery is ready", "No ${mediaFilter.lowercase()} found", action = {
-                    androidx.compose.material3.Button(onClick = onRequestPermission, modifier = Modifier.padding(top = 12.dp)) { Text("Allow access") }
-                })
-                else -> AnimatedContent(
-                    targetState = mediaFilter,
-                    transitionSpec = {
-                        (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 5 }) togetherWith
-                            (fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { -it / 5 })
-                    },
-                    label = "mediaTypeSwitch",
-                ) {
-                    RecentMediaGrid(
-                        media = visibleMedia,
-                        onMediaClicked = {
-                            if (selectionMode) toggleSelection(it) else {
-                                onEvent(RecentEvent.MediaClicked(it))
-                                appContainer.viewerSession.open(visibleMedia)
-                                onOpenViewer(it)
+        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                when {
+                    uiState.isLoading -> AppLoadingState(message = "Loading your memories…")
+                    uiState.errorMessage != null -> AppErrorState("Gallery unavailable", uiState.errorMessage, onRetry = onRequestPermission)
+                    visibleMedia.isEmpty() -> AppEmptyState(
+                        title = if (!hasMediaAccess) "Media permission required" else "No ${mediaFilter.lowercase()} found",
+                        message = if (!hasMediaAccess) "Allow access to show photos and videos stored on your device" else "Photos and videos on your device will appear here",
+                        action = if (!hasMediaAccess) {
+                            {
+                                Button(onClick = onRequestPermission, modifier = Modifier.padding(top = 12.dp)) {
+                                    Text("Allow access")
+                                }
+                            }
+                        } else null,
+                    )
+                    else -> AnimatedContent(
+                        targetState = mediaFilter,
+                        transitionSpec = {
+                            val isMovingToPhotos = targetState == "Photos"
+                            if (isMovingToPhotos) {
+                                (slideInHorizontally(tween(220)) { -it / 3 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(180)) { it / 3 } + fadeOut(tween(180)))
+                            } else {
+                                (slideInHorizontally(tween(220)) { it / 3 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(180)) { -it / 3 } + fadeOut(tween(180)))
                             }
                         },
-                        onMediaLongPressed = { item -> if (selectionMode) toggleSelection(item) else selectedIds = setOf(item.id) },
-                        selectedIds = selectedIds,
-                        columns = gridColumns,
-                    )
+                        label = "recentSwipeAnimation",
+                    ) { currentFilter ->
+                        RecentMediaGrid(
+                            media = visibleMedia,
+                            onMediaClicked = {
+                                if (selectionMode) toggleSelection(it) else {
+                                    onEvent(RecentEvent.MediaClicked(it))
+                                    appContainer.viewerSession.open(visibleMedia)
+                                    onOpenViewer(it)
+                                }
+                            },
+                            onMediaLongPressed = { item -> if (selectionMode) toggleSelection(item) else selectedIds = setOf(item.id) },
+                            selectedIds = selectedIds,
+                            columns = gridColumns,
+                            onColumnsChanged = { newCols ->
+                                gridColumns = newCols
+                                onSaveColumns(newCols)
+                            },
+                        )
+                    }
+                }
+
+            if (!selectionMode) {
+                // Google Photos Floating Pill Switcher at Bottom
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                ) {
+                    MediaTypeSwitcher(selected = mediaFilter, onSelected = { mediaFilter = it })
                 }
             }
         }
-    }
-    if (selectionMode) {
-        AppSelectionActionBar(
-            moreExpanded = selectionMoreExpanded,
-            onMoreExpandedChange = { selectionMoreExpanded = it },
-            onShare = {
-                val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                    type = "*/*"
-                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(selectedMedia.map { it.uri }))
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(Intent.createChooser(intent, "Share selected media"))
-            },
-            onArchive = { applyState(MediaState.ARCHIVED) },
-            onDelete = { applyState(MediaState.RECYCLE_BIN); selectedIds = emptySet() },
-            onFavorite = { applyState(MediaState.FAVORITE) },
-            onCopy = { appContainer.mediaClipboard.copy(selectedMedia.map { it.uri }) },
-            onMove = { appContainer.mediaClipboard.cut(selectedMedia.map { it.uri }); selectedIds = emptySet() },
-            onAddToAlbum = { onAddSelectedToAlbum(selectedIds) },
-        )
+        if (selectionMode) {
+            AppSelectionActionBar(
+                onShare = {
+                    shareMultipleMediaWithSystemSheet(context, selectedMedia)
+                },
+                onArchive = {
+                    val count = selectedIds.size
+                    applyState(MediaState.ARCHIVED)
+                    Toast.makeText(context, "Archived $count item(s)", Toast.LENGTH_SHORT).show()
+                    selectedIds = emptySet()
+                },
+                onDelete = {
+                    val count = selectedIds.size
+                    applyState(MediaState.RECYCLE_BIN)
+                    Toast.makeText(context, "Moved $count item(s) to Recycle Bin", Toast.LENGTH_SHORT).show()
+                    selectedIds = emptySet()
+                },
+                onFavorite = {
+                    val count = selectedIds.size
+                    applyState(MediaState.FAVORITE)
+                    Toast.makeText(context, "Added $count item(s) to Favorites", Toast.LENGTH_SHORT).show()
+                    selectedIds = emptySet()
+                },
+            )
+        }
     }
     if (showSortSheet) {
         AppModalBottomSheet(
-            title = "Sort recent media",
+            title = "Sort",
             onDismissRequest = { showSortSheet = false },
         ) {
-            SortOptionsSheetContent(onSelected = { selected ->
-                sortOrder = selected
-                onSaveSort(selected)
-            }, initialSort = sortOrder)
-            androidx.compose.material3.TextButton(onClick = { showSortSheet = false }) { Text("Done") }
+            AppSortOptionsSheet(
+                initialSort = sortOrder,
+                onSelected = { selected ->
+                    sortOrder = selected
+                    onSaveSort(selected)
+                    showSortSheet = false
+                },
+            )
         }
     }
-}
 }

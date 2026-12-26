@@ -5,7 +5,7 @@ package com.bytecoder.galleria.feature.favourite
 import androidx.compose.runtime.Composable
 import com.bytecoder.galleria.core.di.AppContainer
 import com.bytecoder.galleria.domain.model.MediaItem
-import com.bytecoder.galleria.feature.library.component.LibraryCollectionScreen
+import com.bytecoder.galleria.feature.library.LibraryCollectionScreen
 
 @Composable
 fun FavouriteScreen(appContainer: AppContainer, onBack: () -> Unit, onOpenViewer: (MediaItem) -> Unit) =

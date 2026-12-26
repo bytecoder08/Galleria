@@ -12,7 +12,11 @@ class MediaFileOperationsDataSource(private val resolver: ContentResolver) {
     suspend fun copyToFolder(source: Uri, destinationRelativePath: String): Uri? = withContext(Dispatchers.IO) {
         runCatching {
             val metadata = readMetadata(source) ?: return@runCatching null
-            val outputCollection = MediaStore.Files.getContentUri("external")
+            val outputCollection = when {
+                metadata.mimeType.startsWith("image/") -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                metadata.mimeType.startsWith("video/") -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                else -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueName(metadata.name, destinationRelativePath))
                 put(MediaStore.MediaColumns.MIME_TYPE, metadata.mimeType)

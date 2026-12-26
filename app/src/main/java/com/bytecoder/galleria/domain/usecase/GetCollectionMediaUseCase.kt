@@ -2,11 +2,26 @@ package com.bytecoder.galleria.domain.usecase
 
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.repository.MediaRepository
+import com.bytecoder.galleria.domain.repository.VaultRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 
-class GetCollectionMediaUseCase(private val repository: MediaRepository) {
-    operator fun invoke(collectionName: String): Flow<List<MediaItem>> =
-        repository.observeMediaInCollection(collectionName)
+class GetCollectionMediaUseCase(
+    private val repository: MediaRepository,
+    private val vaultRepository: VaultRepository? = null,
+) {
+    operator fun invoke(collectionName: String): Flow<List<MediaItem>> {
+        val vaultFlow = vaultRepository?.observeMediaIds() ?: flowOf(emptySet())
+        return combine(repository.observeMediaInCollection(collectionName), vaultFlow) { media, vaultIds ->
+            media.filterNot { it.id in vaultIds }
+        }
+    }
 
-    fun inFolder(folderPath: String): Flow<List<MediaItem>> = repository.observeMediaInFolder(folderPath)
+    fun inFolder(folderPath: String): Flow<List<MediaItem>> {
+        val vaultFlow = vaultRepository?.observeMediaIds() ?: flowOf(emptySet())
+        return combine(repository.observeMediaInFolder(folderPath), vaultFlow) { media, vaultIds ->
+            media.filterNot { it.id in vaultIds }
+        }
+    }
 }

@@ -26,4 +26,8 @@ class MediaStateRepositoryImpl(
     override suspend fun setState(mediaId: Long, state: MediaState, enabled: Boolean) {
         stateDataSource.setState(mediaId, state.name.lowercase(), enabled)
     }
+
+    override suspend fun purgeExpiredRecycleBinItems() {
+        stateDataSource.purgeExpiredRecycleBinItems()
+    }
 }

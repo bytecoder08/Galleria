@@ -2,17 +2,17 @@ package com.bytecoder.galleria.data.datasource.local
 
 import android.content.ContentResolver
 import android.database.ContentObserver
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -27,9 +27,12 @@ class MediaStoreStorageDataSource(private val contentResolver: ContentResolver) 
                 refreshJob = launch { delay(250); emitLatest() }
             }
         }
-        contentResolver.registerContentObserver(uri, true, observer)
+        runCatching { contentResolver.registerContentObserver(uri, true, observer) }
         emitLatest()
-        awaitClose { refreshJob?.cancel(); contentResolver.unregisterContentObserver(observer) }
+        awaitClose {
+            refreshJob?.cancel()
+            runCatching { contentResolver.unregisterContentObserver(observer) }
+        }
     }
 
     private suspend fun querySummary(): StorageSummaryRecord = withContext(Dispatchers.IO) {
@@ -52,32 +55,34 @@ class MediaStoreStorageDataSource(private val contentResolver: ContentResolver) 
         var videoCount = 0
         var largeFileCount = 0
         val selection = "${MediaStore.Files.FileColumns.SIZE} > 0"
-        contentResolver.query(uri, projection, selection, null, null)?.use { cursor ->
-            val typeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-            val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
-            val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
-            while (cursor.moveToNext()) {
-                val type = cursor.getInt(typeColumn)
-                val size = cursor.getLong(sizeColumn).coerceAtLeast(0L)
-                if (size >= 50L * 1024L * 1024L) largeFileCount++
-                if (type == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE) {
-                    val mime = cursor.getString(mimeColumn).orEmpty().lowercase()
-                    if (mime == "image/gif") {
-                        gifCount++
-                        gifBytes += size
+        runCatching {
+            contentResolver.query(uri, projection, selection, null, null)?.use { cursor ->
+                val typeColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val mimeColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                val sizeColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                while (cursor.moveToNext()) {
+                    val type = if (typeColumn >= 0) cursor.getInt(typeColumn) else 0
+                    val size = if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) cursor.getLong(sizeColumn).coerceAtLeast(0L) else 0L
+                    if (size >= 50L * 1024L * 1024L) largeFileCount++
+                    if (type == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE) {
+                        val mime = if (mimeColumn >= 0 && !cursor.isNull(mimeColumn)) cursor.getString(mimeColumn).orEmpty().lowercase() else ""
+                        if (mime == "image/gif") {
+                            gifCount++
+                            gifBytes += size
+                        } else {
+                            photoCount++
+                            photoBytes += size
+                        }
+                    } else if (type == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
+                        videoCount++
+                        videoBytes += size
                     } else {
-                        photoCount++
-                        photoBytes += size
-                    }
-                } else if (type == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
-                    videoCount++
-                    videoBytes += size
-                } else {
-                    val mime = cursor.getString(mimeColumn).orEmpty().lowercase()
-                    if (mime.startsWith("text/") || mime.startsWith("application/pdf") || mime.startsWith("application/msword") || mime.startsWith("application/vnd.") || mime.contains("document") || mime.contains("spreadsheet")) {
-                        documentBytes += size
-                    } else {
-                        otherBytes += size
+                        val mime = if (mimeColumn >= 0 && !cursor.isNull(mimeColumn)) cursor.getString(mimeColumn).orEmpty().lowercase() else ""
+                        if (mime.startsWith("text/") || mime.startsWith("application/pdf") || mime.startsWith("application/msword") || mime.startsWith("application/vnd.") || mime.contains("document") || mime.contains("spreadsheet")) {
+                            documentBytes += size
+                        } else {
+                            otherBytes += size
+                        }
                     }
                 }
             }

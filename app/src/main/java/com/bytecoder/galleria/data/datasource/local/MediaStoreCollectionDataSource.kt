@@ -7,8 +7,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
@@ -29,9 +29,12 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
                 refreshJob = launch { delay(250); emitLatest() }
             }
         }
-        contentResolver.registerContentObserver(uri, true, observer)
+        runCatching { contentResolver.registerContentObserver(uri, true, observer) }
         emitLatest()
-        awaitClose { refreshJob?.cancel(); contentResolver.unregisterContentObserver(observer) }
+        awaitClose {
+            refreshJob?.cancel()
+            runCatching { contentResolver.unregisterContentObserver(observer) }
+        }
     }
 
     private suspend fun queryAlbums(): List<MediaCollectionRecord> = queryGroupedBy(
@@ -53,19 +56,23 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
         )
         val normalizedParent = parentPath.orEmpty().trim('/').trim()
         val groups = linkedMapOf<String, MutableList<Long>>()
-        contentResolver.query(uri, projection, selection, args, "${MediaStore.MediaColumns.RELATIVE_PATH} COLLATE NOCASE ASC")?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
-            while (cursor.moveToNext()) {
-                val mediaPath = cursor.getString(pathColumn)?.trim('/').orEmpty()
-                if (mediaPath.isBlank()) continue
-                val prefix = if (normalizedParent.isBlank()) "" else "$normalizedParent/"
-                if (!mediaPath.startsWith(prefix, ignoreCase = false)) continue
-                val remainder = mediaPath.removePrefix(prefix)
-                val childName = remainder.substringBefore('/').trim()
-                if (childName.isBlank()) continue
-                val childPath = if (normalizedParent.isBlank()) childName else "$normalizedParent/$childName"
-                groups.getOrPut(childPath) { mutableListOf() }.add(cursor.getLong(idColumn))
+        runCatching {
+            contentResolver.query(uri, projection, selection, args, "${MediaStore.MediaColumns.RELATIVE_PATH} COLLATE NOCASE ASC")?.use { cursor ->
+                val idColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                val pathColumn = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                if (idColumn >= 0 && pathColumn >= 0) {
+                    while (cursor.moveToNext()) {
+                        val mediaPath = cursor.getString(pathColumn)?.trim('/').orEmpty()
+                        if (mediaPath.isBlank()) continue
+                        val prefix = if (normalizedParent.isBlank()) "" else "$normalizedParent/"
+                        if (!mediaPath.startsWith(prefix, ignoreCase = false)) continue
+                        val remainder = mediaPath.removePrefix(prefix)
+                        val childName = remainder.substringBefore('/').trim()
+                        if (childName.isBlank()) continue
+                        val childPath = if (normalizedParent.isBlank()) childName else "$normalizedParent/$childName"
+                        groups.getOrPut(childPath) { mutableListOf() }.add(cursor.getLong(idColumn))
+                    }
+                }
             }
         }
         groups.map { (path, ids) ->
@@ -94,12 +101,16 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
             MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
         )
         val grouped = linkedMapOf<String, MutableList<Long>>()
-        contentResolver.query(uri, projection, selection, args, "$groupColumn COLLATE NOCASE ASC")?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            val groupIndex = cursor.getColumnIndexOrThrow(groupColumn)
-            while (cursor.moveToNext()) {
-                val title = cursor.getString(groupIndex)?.trim().orEmpty()
-                if (title.isNotEmpty()) grouped.getOrPut(title) { mutableListOf() }.add(cursor.getLong(idColumn))
+        runCatching {
+            contentResolver.query(uri, projection, selection, args, "$groupColumn COLLATE NOCASE ASC")?.use { cursor ->
+                val idColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                val groupIndex = cursor.getColumnIndex(groupColumn)
+                if (idColumn >= 0 && groupIndex >= 0) {
+                    while (cursor.moveToNext()) {
+                        val title = cursor.getString(groupIndex)?.trim().orEmpty()
+                        if (title.isNotEmpty()) grouped.getOrPut(title) { mutableListOf() }.add(cursor.getLong(idColumn))
+                    }
+                }
             }
         }
         grouped.map { (title, ids) ->

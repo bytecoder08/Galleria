@@ -34,7 +34,7 @@ class ProfileViewModel(
     val preview: StateFlow<Bitmap?> = _preview.asStateFlow()
 
     fun loadPreview(uri: Uri) {
-        viewModelScope.launch { _preview.value = repository.loadPreview(uri) }
+        viewModelScope.launch { _preview.value = repository.loadPreview(uri) as? Bitmap }
     }
 
     fun updateName(name: String) {

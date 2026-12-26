@@ -1,16 +1,16 @@
 package com.bytecoder.galleria
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bytecoder.galleria.core.navigation.AppNavHost
 import com.bytecoder.galleria.core.ui.theme.GalleriaTheme
 import com.bytecoder.galleria.domain.model.AppSettings
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

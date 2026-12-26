@@ -6,11 +6,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
@@ -26,9 +26,12 @@ class MediaStoreDuplicateDataSource(private val contentResolver: ContentResolver
                 refreshJob = launch { delay(250); emitLatest() }
             }
         }
-        contentResolver.registerContentObserver(uri, true, observer)
+        runCatching { contentResolver.registerContentObserver(uri, true, observer) }
         emitLatest()
-        awaitClose { refreshJob?.cancel(); contentResolver.unregisterContentObserver(observer) }
+        awaitClose {
+            refreshJob?.cancel()
+            runCatching { contentResolver.unregisterContentObserver(observer) }
+        }
     }
 
     private suspend fun analyze(): DuplicateSummaryRecord = withContext(Dispatchers.IO) {
@@ -40,21 +43,27 @@ class MediaStoreDuplicateDataSource(private val contentResolver: ContentResolver
             MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
         )
         val hashes = mutableMapOf<String, MutableList<Long>>()
-        contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idColumn)
-                val itemUri = android.content.ContentUris.withAppendedId(uri, id)
-                val hash = contentResolver.openInputStream(itemUri)?.use { input ->
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var read: Int
-                    while (input.read(buffer).also { read = it } >= 0) {
-                        if (read > 0) digest.update(buffer, 0, read)
+        runCatching {
+            contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
+                val idColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                if (idColumn >= 0) {
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idColumn)
+                        val itemUri = android.content.ContentUris.withAppendedId(uri, id)
+                        runCatching {
+                            contentResolver.openInputStream(itemUri)?.use { input ->
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                var read: Int
+                                while (input.read(buffer).also { read = it } >= 0) {
+                                    if (read > 0) digest.update(buffer, 0, read)
+                                }
+                                val hash = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+                                hashes.getOrPut(hash) { mutableListOf() }.add(id)
+                            }
+                        }
                     }
-                    digest.digest().joinToString("") { byte -> "%02x".format(byte) }
                 }
-                if (hash != null) hashes.getOrPut(hash) { mutableListOf() }.add(id)
             }
         }
         val duplicateGroups = hashes.values.filter { it.size > 1 }

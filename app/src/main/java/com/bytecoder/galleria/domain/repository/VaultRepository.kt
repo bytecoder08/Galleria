@@ -6,4 +6,5 @@ interface VaultRepository {
     fun observeMediaIds(): Flow<Set<Long>>
     suspend fun addMedia(mediaId: Long)
     suspend fun removeMedia(mediaId: Long)
+    fun wipe()
 }

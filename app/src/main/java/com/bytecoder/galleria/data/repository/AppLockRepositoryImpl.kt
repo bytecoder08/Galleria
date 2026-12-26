@@ -7,4 +7,20 @@ class AppLockRepositoryImpl(private val dataSource: AppLockPreferencesDataSource
     override fun hasPin(): Boolean = dataSource.hasPin()
     override fun setPin(pin: String) = dataSource.setPin(pin)
     override fun verifyPin(pin: String): Boolean = dataSource.verifyPin(pin)
+
+    override fun hasSecurityQuestion(): Boolean = dataSource.hasSecurityQuestion()
+    override fun getSecurityQuestion(): String? = dataSource.getSecurityQuestion()
+    override fun setSecurityQuestion(question: String, answer: String) = dataSource.setSecurityQuestion(question, answer)
+    override fun verifySecurityAnswer(answer: String): Boolean = dataSource.verifySecurityAnswer(answer)
+
+    override fun isAuthModeEnabled(mode: String): Boolean = dataSource.isAuthModeEnabled(mode)
+    override fun setAuthModeEnabled(mode: String, enabled: Boolean) = dataSource.setAuthModeEnabled(mode, enabled)
+
+    override fun getFailedAttempts(): Int = dataSource.getFailedAttempts()
+    override fun recordFailedAttempt(): Int = dataSource.recordFailedAttempt()
+    override fun resetFailedAttempts() = dataSource.resetFailedAttempts()
+    override fun getCooldownUntil(): Long = dataSource.getCooldownUntil()
+    override fun setCooldownUntil(timestampMs: Long) = dataSource.setCooldownUntil(timestampMs)
+
+    override fun wipe() = dataSource.wipe()
 }

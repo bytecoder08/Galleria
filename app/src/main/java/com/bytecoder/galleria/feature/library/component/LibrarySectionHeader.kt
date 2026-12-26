@@ -11,7 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
 @Composable
-fun AppSectionHeader(
+fun LibrarySectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,

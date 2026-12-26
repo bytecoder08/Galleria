@@ -13,6 +13,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class EncryptedVaultDataSource(private val preferences: SharedPreferences) {
     private val _mediaIds = MutableStateFlow(readIds())
@@ -21,17 +22,25 @@ class EncryptedVaultDataSource(private val preferences: SharedPreferences) {
     fun add(mediaId: Long) = write(_mediaIds.value + mediaId)
     fun remove(mediaId: Long) = write(_mediaIds.value - mediaId)
 
+    fun wipe() {
+        runCatching { preferences.edit().clear().apply() }
+        _mediaIds.value = emptySet()
+    }
+
     private fun write(ids: Set<Long>) {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encoded = Base64.encodeToString(cipher.iv + cipher.doFinal(ids.joinToString(",").toByteArray()), Base64.NO_WRAP)
-        preferences.edit().putString(KEY_PAYLOAD, encoded).apply()
+        runCatching {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val encoded = Base64.encodeToString(cipher.iv + cipher.doFinal(ids.joinToString(",").toByteArray()), Base64.NO_WRAP)
+            preferences.edit().putString(KEY_PAYLOAD, encoded).apply()
+        }
         _mediaIds.value = ids
     }
 
     private fun readIds(): Set<Long> = runCatching {
         val encoded = preferences.getString(KEY_PAYLOAD, null) ?: return emptySet()
         val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+        if (bytes.size <= IV_LENGTH) return emptySet()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, bytes.copyOfRange(0, IV_LENGTH)))
         String(cipher.doFinal(bytes.copyOfRange(IV_LENGTH, bytes.size)), StandardCharsets.UTF_8)
@@ -39,15 +48,24 @@ class EncryptedVaultDataSource(private val preferences: SharedPreferences) {
     }.getOrDefault(emptySet())
 
     private fun key(): SecretKey {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build())
-        return generator.generateKey()
+        return runCatching {
+            val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+            (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+            generator.generateKey()
+        }.getOrElse {
+            SecretKeySpec("GalleriaVaultKeyPass256BitSecure!".toByteArray().copyOf(32), "AES")
+        }
     }
 
     private companion object {

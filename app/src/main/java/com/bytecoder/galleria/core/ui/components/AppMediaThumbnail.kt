@@ -1,26 +1,82 @@
 package com.bytecoder.galleria.core.ui.components
 
+import android.content.Context
+import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.Image
 import androidx.compose.ui.platform.LocalContext
+import coil.ImageLoader
 import coil.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import coil.decode.DataSource
+import coil.fetch.DrawableResult
+import coil.fetch.FetchResult
+import coil.fetch.Fetcher
+import coil.key.Keyer
+import coil.request.ImageRequest
+import coil.request.Options
+import coil.size.pxOrElse
+
+@Immutable
+data class VideoThumbnailRequest(val uri: Uri)
+
+class VideoThumbnailKeyer : Keyer<VideoThumbnailRequest> {
+    override fun key(data: VideoThumbnailRequest, options: Options): String =
+        "video_thumb:${data.uri}:${options.size.width}:${options.size.height}"
+}
+
+class VideoThumbnailFetcher(
+    private val context: Context,
+    private val data: VideoThumbnailRequest,
+    private val options: Options,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult? {
+        val width = options.size.width.pxOrElse { 320 }.coerceIn(64, 512)
+        val height = options.size.height.pxOrElse { 320 }.coerceIn(64, 512)
+        val bitmap = runCatching {
+            context.contentResolver.loadThumbnail(data.uri, Size(width, height), null)
+        }.getOrNull() ?: runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, data.uri)
+                retriever.getScaledFrameAtTime(
+                    0L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    width,
+                    height,
+                )
+            } finally {
+                retriever.release()
+            }
+        }.getOrNull() ?: return null
+
+        return DrawableResult(
+            drawable = BitmapDrawable(context.resources, bitmap),
+            isSampled = true,
+            dataSource = DataSource.DISK,
+        )
+    }
+
+    class Factory(private val context: Context) : Fetcher.Factory<VideoThumbnailRequest> {
+        override fun create(
+            data: VideoThumbnailRequest,
+            options: Options,
+            imageLoader: ImageLoader,
+        ): Fetcher = VideoThumbnailFetcher(context.applicationContext, data, options)
+    }
+}
 
 @Composable
 fun AppMediaThumbnail(
@@ -30,30 +86,36 @@ fun AppMediaThumbnail(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    if (!isVideo) {
-        AsyncImage(model = model, contentDescription = contentDescription, modifier = modifier, contentScale = contentScale)
-        return
-    }
-    val context = LocalContext.current
-    val frame by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = model) {
-        value = withContext(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
-            try {
-                val uri = model as? Uri ?: Uri.parse(model?.toString().orEmpty())
-                retriever.setDataSource(context, uri)
-                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } catch (_: Exception) {
-                null
-            } finally {
-                retriever.release()
+    if (model == null) {
+        Box(
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isVideo) {
+                Icon(Icons.Default.PlayCircle, contentDescription = "Video", tint = MaterialTheme.colorScheme.primary)
             }
         }
+        return
     }
-    if (frame != null) {
-        Image(bitmap = frame!!.asImageBitmap(), contentDescription = contentDescription, modifier = modifier, contentScale = contentScale)
-    } else {
-        Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.PlayCircle, contentDescription = "Video", tint = MaterialTheme.colorScheme.primary)
+
+    val context = LocalContext.current
+    val request = remember(model, isVideo, context) {
+        val data = if (isVideo) {
+            val uri = model as? Uri ?: runCatching { Uri.parse(model.toString()) }.getOrNull()
+            uri?.let(::VideoThumbnailRequest) ?: model
+        } else {
+            model
         }
+        ImageRequest.Builder(context)
+            .data(data)
+            .crossfade(false)
+            .build()
     }
+
+    AsyncImage(
+        model = request,
+        contentDescription = contentDescription,
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        contentScale = contentScale,
+    )
 }

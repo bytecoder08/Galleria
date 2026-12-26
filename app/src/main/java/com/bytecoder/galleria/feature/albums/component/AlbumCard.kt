@@ -1,27 +1,29 @@
 package com.bytecoder.galleria.feature.albums.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.remember
-import androidx.compose.foundation.border
 
 @Composable
 fun AppAlbumCard(
@@ -34,7 +36,7 @@ fun AppAlbumCard(
     val cardShape = RoundedCornerShape(20.dp)
     val context = LocalContext.current
     val imageRequest = if (model != null) {
-        remember(model) { ImageRequest.Builder(context).data(model).crossfade(220).build() }
+        remember(model, context) { ImageRequest.Builder(context).data(model).crossfade(false).build() }
     } else null
     Column(
         modifier = modifier
@@ -52,17 +54,22 @@ fun AppAlbumCard(
                 modifier = Modifier.fillMaxWidth().aspectRatio(1.15f),
                 contentScale = ContentScale.Crop,
             )
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+            ) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
         }
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }

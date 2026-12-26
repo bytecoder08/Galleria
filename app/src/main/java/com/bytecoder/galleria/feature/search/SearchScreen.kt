@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.search
 
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,41 +10,34 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import android.content.Intent
-import kotlinx.coroutines.launch
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,11 +46,15 @@ import com.bytecoder.galleria.core.ui.components.AppEmptyState
 import com.bytecoder.galleria.core.ui.components.AppErrorState
 import com.bytecoder.galleria.core.ui.components.AppLoadingState
 import com.bytecoder.galleria.core.ui.components.AppMediaTile
-import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
 import com.bytecoder.galleria.core.ui.components.AppSelectionActionBar
-import com.bytecoder.galleria.feature.search.component.AppSearchBar
+import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
+import com.bytecoder.galleria.core.ui.components.AppTopBar
 import com.bytecoder.galleria.domain.model.MediaCollection
 import com.bytecoder.galleria.domain.model.MediaItem
+import com.bytecoder.galleria.domain.model.MediaState
+import com.bytecoder.galleria.feature.search.component.SearchBar
+import com.bytecoder.galleria.feature.viewer.shareMultipleMediaWithSystemSheet
+import kotlinx.coroutines.launch
 
 @Composable
 fun SearchRoute(
@@ -67,16 +66,27 @@ fun SearchRoute(
     dateRange: String = "Any time",
     onAddSelectedToAlbum: (Set<Long>) -> Unit = {},
 ) {
-    val viewModel: SearchViewModel = viewModel(factory = SearchViewModelFactory(appContainer.searchMediaUseCase, appContainer.getRecentSearchesUseCase, appContainer.saveRecentSearchUseCase, appContainer.removeRecentSearchUseCase, appContainer.clearRecentSearchesUseCase, appContainer.getAlbumsUseCase, appContainer.getFoldersUseCase))
+    val viewModel: SearchViewModel = viewModel(
+        factory = SearchViewModelFactory(
+            appContainer.searchMediaUseCase,
+            appContainer.getRecentSearchesUseCase,
+            appContainer.saveRecentSearchUseCase,
+            appContainer.removeRecentSearchUseCase,
+            appContainer.clearRecentSearchesUseCase,
+            appContainer.getAlbumsUseCase,
+            appContainer.setMediaStateUseCase,
+            appContainer.mediaClipboard,
+        ),
+    )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(filterType, dateRange) { viewModel.onEvent(SearchEvent.FiltersChanged(filterType, dateRange)) }
-    SearchScreen(uiState, viewModel::onEvent, onBack, onFilters, onOpenViewer, appContainer, onAddSelectedToAlbum)
+    SearchScreen(uiState, viewModel, onBack, onFilters, onOpenViewer, appContainer, onAddSelectedToAlbum)
 }
 
 @Composable
 fun SearchScreen(
     uiState: SearchUiState,
-    onEvent: (SearchEvent) -> Unit,
+    viewModel: SearchViewModel,
     onBack: () -> Unit,
     onFilters: () -> Unit,
     onOpenViewer: (MediaItem) -> Unit,
@@ -85,15 +95,14 @@ fun SearchScreen(
 ) {
     val query = uiState.query.trim()
     val matchingAlbums = uiState.albums.filter { query.isNotBlank() && it.title.contains(query, ignoreCase = true) }
-    val matchingFolders = uiState.folders.filter { query.isNotBlank() && it.title.contains(query, ignoreCase = true) }
     Column(Modifier.fillMaxSize()) {
-        SearchTopBar(value = uiState.query, onValueChange = { onEvent(SearchEvent.QueryChanged(it)) }, onBack = onBack, onFilters = onFilters)
+        SearchTopBar(value = uiState.query, onValueChange = { viewModel.onEvent(SearchEvent.QueryChanged(it)) }, onBack = onBack, onFilters = onFilters)
         when {
             uiState.isLoading -> AppLoadingState(message = "Searching your gallery…")
-            uiState.errorMessage != null -> AppErrorState("Search unavailable", uiState.errorMessage, onRetry = { onEvent(SearchEvent.QueryChanged(uiState.query)) })
-            query.isBlank() -> SearchLanding(uiState.recentSearches, onEvent)
-            uiState.results.isEmpty() && matchingAlbums.isEmpty() && matchingFolders.isEmpty() -> AppEmptyState("No matches", "Try a different search or adjust your filters")
-            else -> SearchResults(uiState.results, matchingAlbums, matchingFolders, query, onOpenViewer, appContainer, onAddSelectedToAlbum)
+            uiState.errorMessage != null -> AppErrorState("Search unavailable", uiState.errorMessage, onRetry = { viewModel.onEvent(SearchEvent.QueryChanged(uiState.query)) })
+            query.isBlank() -> SearchLanding(uiState.recentSearches, viewModel::onEvent)
+            uiState.results.isEmpty() && matchingAlbums.isEmpty() -> AppEmptyState("No matches", "Try a different search or adjust your filters")
+            else -> SearchResults(uiState.results, matchingAlbums, query, onOpenViewer, appContainer, onAddSelectedToAlbum, viewModel)
         }
     }
 }
@@ -122,64 +131,118 @@ private fun SearchLanding(recentSearches: List<String>, onEvent: (SearchEvent) -
 
 @Composable
 private fun SearchTopBar(value: String, onValueChange: (String) -> Unit, onBack: () -> Unit, onFilters: () -> Unit) {
-    val shape = RoundedCornerShape(26.dp)
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 1.dp,
-    ) {
-        Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 4.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            AppSearchBar(value = value, onValueChange = onValueChange, placeholder = "Find your memories…", modifier = Modifier.weight(1f))
+    AppTopBar(
+        onBack = onBack,
+        titleContent = {
+            SearchBar(value = value, onValueChange = onValueChange, placeholder = "Find your memories…")
+        },
+        actions = {
             IconButton(onClick = onFilters) { Icon(Icons.Default.Tune, contentDescription = "Search filters") }
-        }
-    }
+        },
+    )
 }
 
 @Composable
-private fun SearchResults(results: List<MediaItem>, albums: List<MediaCollection>, folders: List<MediaCollection>, query: String, onOpenViewer: (MediaItem) -> Unit, appContainer: AppContainer, onAddSelectedToAlbum: (Set<Long>) -> Unit) {
+private fun SearchResults(
+    results: List<MediaItem>,
+    albums: List<MediaCollection>,
+    query: String,
+    onOpenViewer: (MediaItem) -> Unit,
+    appContainer: AppContainer,
+    onAddSelectedToAlbum: (Set<Long>) -> Unit,
+    viewModel: SearchViewModel,
+) {
     val photos = results.filter { it.mimeType?.startsWith("image/") == true }
     val videos = results.filter { it.mimeType?.startsWith("video/") == true }
     var newestFirst by remember { mutableStateOf(true) }
     var expandedSection by remember { mutableStateOf<String?>(null) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var moreExpanded by remember { mutableStateOf(false) }
     var toolbarMoreExpanded by remember { mutableStateOf(false) }
     val selectionMode = selectedIds.isNotEmpty()
-    val selectedMedia = results.filter { it.id in selectedIds }
-    val scope = rememberCoroutineScope()
+    LaunchedEffect(selectionMode) {
+        if (!selectionMode) {
+            toolbarMoreExpanded = false
+        }
+    }
+    BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
+    val selectedMedia = remember(results, selectedIds) { results.filter { it.id in selectedIds } }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-    if (selectionMode) AppSelectionToolbar(selectedIds.size, { selectedIds = emptySet() }, toolbarMoreExpanded, { toolbarMoreExpanded = it }, { selectedIds = results.map { it.id }.toSet() }, { selectedIds = emptySet() })
-    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("${results.size + albums.size + folders.size} results for \"$query\"", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f)); Text(if (newestFirst) "Sort ↑" else "Sort ↓", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.clickable { newestFirst = !newestFirst }) } }
-        if (photos.isNotEmpty()) item { SearchMediaSection("Photos (${photos.size})", photos, newestFirst, expandedSection == "photos", { expandedSection = if (expandedSection == "photos") null else "photos" }, { item -> appContainer.viewerSession.open(results); onOpenViewer(item) }, selectionMode, selectedIds, { id -> selectedIds = selectedIds.toggle(id) }) }
-        if (videos.isNotEmpty()) item { SearchMediaSection("Videos (${videos.size})", videos, newestFirst, expandedSection == "videos", { expandedSection = if (expandedSection == "videos") null else "videos" }, { item -> appContainer.viewerSession.open(results); onOpenViewer(item) }, selectionMode, selectedIds, { id -> selectedIds = selectedIds.toggle(id) }) }
-        if (albums.isNotEmpty()) item { SearchCollectionSection("Albums (${albums.size})", albums, Icons.Default.PhotoAlbum, expandedSection == "albums", { expandedSection = if (expandedSection == "albums") null else "albums" }) }
-        if (folders.isNotEmpty()) item { SearchCollectionSection("Folders (${folders.size})", folders, Icons.Default.Folder, expandedSection == "folders", { expandedSection = if (expandedSection == "folders") null else "folders" }) }
+        if (selectionMode) {
+            AppSelectionToolbar(
+                selectedCount = selectedIds.size,
+                onCancel = { selectedIds = emptySet() },
+                moreExpanded = toolbarMoreExpanded,
+                onMoreExpandedChange = { toolbarMoreExpanded = it },
+                onSelectAll = { selectedIds = results.map { it.id }.toSet() },
+                onClearSelection = { selectedIds = emptySet() },
+                onCopy = {
+                    val uris = selectedMedia.map { it.uri }
+                    viewModel.copyToClipboard(uris)
+                    Toast.makeText(context, "Copied ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
+                    selectedIds = emptySet()
+                },
+                onMove = {
+                    val uris = selectedMedia.map { it.uri }
+                    viewModel.cutToClipboard(uris)
+                    Toast.makeText(context, "Cut ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
+                    selectedIds = emptySet()
+                },
+                onAddToAlbum = {
+                    val ids = selectedIds
+                    selectedIds = emptySet()
+                    onAddSelectedToAlbum(ids)
+                },
+                onMoveToVault = {
+                    val ids = selectedIds
+                    selectedIds = emptySet()
+                    scope.launch {
+                        ids.forEach { id -> appContainer.addMediaToVaultUseCase(id) }
+                        Toast.makeText(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("${results.size + albums.size} results for \"$query\"", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f)); Text(if (newestFirst) "Sort ↑" else "Sort ↓", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.clickable { newestFirst = !newestFirst }) } }
+            if (photos.isNotEmpty()) item { SearchMediaSection("Photos (${photos.size})", photos, newestFirst, expandedSection == "photos", { expandedSection = if (expandedSection == "photos") null else "photos" }, { item -> appContainer.viewerSession.open(results); onOpenViewer(item) }, selectionMode, selectedIds, { id -> selectedIds = selectedIds.toggle(id) }) }
+            if (videos.isNotEmpty()) item { SearchMediaSection("Videos (${videos.size})", videos, newestFirst, expandedSection == "videos", { expandedSection = if (expandedSection == "videos") null else "videos" }, { item -> appContainer.viewerSession.open(results); onOpenViewer(item) }, selectionMode, selectedIds, { id -> selectedIds = selectedIds.toggle(id) }) }
+            if (albums.isNotEmpty()) item { SearchCollectionSection("Albums (${albums.size})", albums, Icons.Default.PhotoAlbum, expandedSection == "albums", { expandedSection = if (expandedSection == "albums") null else "albums" }) }
+        }
+        if (selectionMode) AppSelectionActionBar(
+            onShare = { shareMultipleMediaWithSystemSheet(context, selectedMedia) },
+            onArchive = {
+                val count = selectedIds.size
+                viewModel.applyMediaState(selectedIds, MediaState.ARCHIVED)
+                Toast.makeText(context, "Archived $count item(s)", Toast.LENGTH_SHORT).show()
+                selectedIds = emptySet()
+            },
+            onDelete = {
+                val count = selectedIds.size
+                viewModel.applyMediaState(selectedIds, MediaState.RECYCLE_BIN)
+                Toast.makeText(context, "Moved $count item(s) to Recycle Bin", Toast.LENGTH_SHORT).show()
+                selectedIds = emptySet()
+            },
+            onFavorite = {
+                val count = selectedIds.size
+                viewModel.applyMediaState(selectedIds, MediaState.FAVORITE)
+                Toast.makeText(context, "Added $count item(s) to Favorites", Toast.LENGTH_SHORT).show()
+                selectedIds = emptySet()
+            },
+        )
     }
-    }
-    if (selectionMode) AppSelectionActionBar(
-        moreExpanded = moreExpanded,
-        onMoreExpandedChange = { moreExpanded = it },
-        onShare = { val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply { type = "*/*"; putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(selectedMedia.map { it.uri })); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }; context.startActivity(Intent.createChooser(intent, "Share selected media")) },
-        onArchive = { scope.launch { selectedIds.forEach { appContainer.setMediaStateUseCase(it, com.bytecoder.galleria.domain.model.MediaState.ARCHIVED, true) }; selectedIds = emptySet() } },
-        onDelete = { scope.launch { selectedIds.forEach { appContainer.setMediaStateUseCase(it, com.bytecoder.galleria.domain.model.MediaState.RECYCLE_BIN, true) }; selectedIds = emptySet() } },
-        onFavorite = { scope.launch { selectedIds.forEach { appContainer.setMediaStateUseCase(it, com.bytecoder.galleria.domain.model.MediaState.FAVORITE, true) } } },
-        onCopy = { appContainer.mediaClipboard.copy(selectedMedia.map { it.uri }) },
-        onMove = { appContainer.mediaClipboard.cut(selectedMedia.map { it.uri }); selectedIds = emptySet() },
-        onAddToAlbum = { onAddSelectedToAlbum(selectedIds) },
-    )
 }
 
 @Composable
 private fun SearchMediaSection(title: String, media: List<MediaItem>, newestFirst: Boolean, expanded: Boolean, onSeeAll: () -> Unit, onOpenViewer: (MediaItem) -> Unit, selectionMode: Boolean, selectedIds: Set<Long>, onToggleSelection: (Long) -> Unit) {
-    val ordered = if (newestFirst) media.sortedByDescending { it.dateAddedSeconds } else media.sortedBy { it.dateAddedSeconds }
+    val ordered = remember(media, newestFirst) {
+        if (newestFirst) media.sortedByDescending { it.dateAddedSeconds } else media.sortedBy { it.dateAddedSeconds }
+    }
     Column {
         SectionHeader(title, expanded, onSeeAll)
         if (expanded) ordered.forEach { item -> Row(Modifier.fillMaxWidth().combinedClickable(onClick = { if (selectionMode) onToggleSelection(item.id) else onOpenViewer(item) }, onLongClick = { onToggleSelection(item.id) }).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) { AppMediaTile(item.uri, item.displayName, selected = item.id in selectedIds, isVideo = item.mimeType?.startsWith("video/") == true, modifier = Modifier.size(64.dp)); Text(item.displayName, maxLines = 1, modifier = Modifier.padding(start = 12.dp)) } }
-        else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(ordered.take(12), key = { it.id }) { item -> AppMediaTile(item.uri, item.displayName, selected = item.id in selectedIds, isVideo = item.mimeType?.startsWith("video/") == true, onClick = { if (selectionMode) onToggleSelection(item.id) else onOpenViewer(item) }, onLongClick = { onToggleSelection(item.id) }, modifier = Modifier.size(96.dp)) } }
+        else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(ordered.take(12), key = { it.id }, contentType = { "media" }) { item -> AppMediaTile(item.uri, item.displayName, selected = item.id in selectedIds, isVideo = item.mimeType?.startsWith("video/") == true, onClick = { if (selectionMode) onToggleSelection(item.id) else onOpenViewer(item) }, onLongClick = { onToggleSelection(item.id) }, modifier = Modifier.size(96.dp)) } }
     }
 }
 
@@ -190,7 +253,7 @@ private fun SearchCollectionSection(title: String, collections: List<MediaCollec
     Column {
         SectionHeader(title, expanded, onSeeAll)
         if (expanded) collections.forEach { collection -> CollectionResultCard(collection, icon, Modifier.fillMaxWidth()) }
-        else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(collections, key = { it.id }) { collection -> CollectionResultCard(collection, icon, Modifier.size(width = 150.dp, height = 84.dp)) } }
+        else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) { items(collections, key = { it.id }, contentType = { "collection" }) { collection -> CollectionResultCard(collection, icon, Modifier.size(width = 150.dp, height = 84.dp)) } }
     }
 }
 

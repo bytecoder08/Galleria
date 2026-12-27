@@ -202,6 +202,16 @@ private fun SearchResults(
                         Toast.makeText(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT).show()
                     }
                 },
+                onBackUp = {
+                    val itemsToBackUp = selectedMedia
+                    selectedIds = emptySet()
+                    com.bytecoder.galleria.feature.cloudbackup.queueMediaBackupWithFeedback(
+                        context = context,
+                        scope = scope,
+                        appContainer = appContainer,
+                        items = itemsToBackUp,
+                    )
+                },
             )
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -151,7 +152,7 @@ fun AppProfileMenu(profile: LocalProfile, onItemSelected: (String) -> Unit) {
     val profileName = profile.name
     val profileImagePath = profile.photoPath
     val photoRevision = profile.photoRevision
-    val items = listOf("Profile", "Settings", "About")
+    val items = listOf("Profile", "Cloud Backup", "Settings", "About")
     Box {
         IconButton(onClick = { expanded = true }) {
             androidx.compose.material3.Surface(
@@ -189,10 +190,16 @@ fun AppProfileMenu(profile: LocalProfile, onItemSelected: (String) -> Unit) {
                                 leadingIconColor = MaterialTheme.colorScheme.primary,
                             ),
                             headlineContent = { Text(item, color = MaterialTheme.colorScheme.onSurface) },
+                            supportingContent = if (item == "Cloud Backup") {
+                                { Text("Google Drive · Backup and restore", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            } else {
+                                null
+                            },
                             leadingContent = {
                                 Icon(
                                     imageVector = when (item) {
                                         "Profile" -> Icons.Default.Person
+                                        "Cloud Backup" -> Icons.Default.Cloud
                                         "Settings" -> Icons.Default.Settings
                                         else -> Icons.Default.Info
                                     },

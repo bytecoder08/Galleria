@@ -56,6 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -296,6 +297,26 @@ fun ViewerRoute(
                     }
                 }
             },
+            onBackUpToDrive = {
+                item?.let { target ->
+                    val prefs = appContainer.backupPreferencesRepository.current()
+                    if (!appContainer.cloudAuthRepository.account.value.isConnected) {
+                        Toast.makeText(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+                    } else if (!prefs.enabled) {
+                        Toast.makeText(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+                    } else {
+                        scope.launch {
+                            val queued = appContainer.queueMediaBackupUseCase(listOf(target))
+                            if (queued > 0) {
+                                com.bytecoder.galleria.data.worker.CloudBackupWorker.enqueueImmediate(context, prefs)
+                                Toast.makeText(context, "Queued ${target.displayName} for Google Drive backup", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "${target.displayName} is already backed up", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            },
             onArchive = {
                 scope.launch {
                     appContainer.setMediaStateUseCase(targetMediaId, MediaState.ARCHIVED, true)
@@ -473,6 +494,7 @@ fun ViewerScreen(
     pasteIsCut: Boolean = false,
     onPaste: () -> Unit = {},
     onPermanentDelete: () -> Unit = {},
+    onBackUpToDrive: (() -> Unit)? = null,
     onArchive: (() -> Unit)? = null,
     onMoveToBin: (() -> Unit)? = null,
     currentItem: MediaItem? = null,
@@ -735,6 +757,13 @@ fun ViewerScreen(
                                 onClick = { overflowExpanded = false; onUseAs() },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = Color.White) },
                             )
+                            onBackUpToDrive?.let { callback ->
+                                DropdownMenuItem(
+                                    text = { Text("Back up to Google Drive", color = Color.White) },
+                                    onClick = { overflowExpanded = false; callback() },
+                                    leadingIcon = { Icon(Icons.Default.CloudUpload, null, tint = Color.White) },
+                                )
+                            }
                             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                             DropdownMenuItem(
                                 text = { Text("Delete from device", color = Color(0xFFFF6B6B)) },

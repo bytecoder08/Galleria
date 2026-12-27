@@ -182,6 +182,16 @@ fun RecentScreen(
                         Toast.makeText(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT).show()
                     }
                 },
+                onBackUp = {
+                    val itemsToBackUp = selectedMedia
+                    selectedIds = emptySet()
+                    com.bytecoder.galleria.feature.cloudbackup.queueMediaBackupWithFeedback(
+                        context = context,
+                        scope = scope,
+                        appContainer = appContainer,
+                        items = itemsToBackUp,
+                    )
+                },
             )
         } else {
             AppGalleryTopBar(title = "Galleria", onSearch = onOpenSearch, onProfileItemSelected = onProfileItemSelected, profile = profile)

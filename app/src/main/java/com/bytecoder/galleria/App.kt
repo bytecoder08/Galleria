@@ -32,6 +32,10 @@ class App : Application(), ImageLoaderFactory {
                 ExistingPeriodicWorkPolicy.KEEP,
                 cleanupWork,
             )
+            com.bytecoder.galleria.data.worker.CloudBackupWorker.syncPeriodicSchedule(
+                this,
+                appContainer.backupPreferencesRepository.current(),
+            )
         }
     }
 

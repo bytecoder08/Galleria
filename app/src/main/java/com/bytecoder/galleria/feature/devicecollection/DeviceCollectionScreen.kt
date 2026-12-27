@@ -102,9 +102,39 @@ fun DeviceCollectionScreen(
                         Toast.makeText(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT).show()
                     }
                 },
+                onBackUp = {
+                    val itemsToBackUp = selectedMedia
+                    selectedIds = emptySet()
+                    com.bytecoder.galleria.feature.cloudbackup.queueMediaBackupWithFeedback(
+                        context = context,
+                        scope = scope,
+                        appContainer = appContainer,
+                        items = itemsToBackUp,
+                        fallbackAlbumName = title,
+                    )
+                },
             )
         } else {
-            AppTopBar(title = title, onBack = onBack)
+            AppTopBar(
+                title = title,
+                onBack = onBack,
+                actions = {
+                    if (state.media.isNotEmpty()) {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                com.bytecoder.galleria.feature.cloudbackup.queueFolderBackupWithFeedback(
+                                    context = context,
+                                    scope = scope,
+                                    appContainer = appContainer,
+                                    folderPath = title,
+                                )
+                            },
+                        ) {
+                            androidx.compose.material3.Text("Back up folder")
+                        }
+                    }
+                },
+            )
         }
 
         when {

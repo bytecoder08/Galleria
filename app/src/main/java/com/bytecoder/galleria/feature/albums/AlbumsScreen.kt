@@ -33,10 +33,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -70,6 +72,8 @@ fun AlbumsScreen(
             appContainer.listDisplayPreferencesRepository,
         ),
     )
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedAlbum by remember { mutableStateOf<MediaCollection?>(null) }
     var renameAlbum by remember { mutableStateOf<MediaCollection?>(null) }
@@ -170,10 +174,11 @@ fun AlbumsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         onClick = { onOpenAlbum(album.title) },
                                     )
-                                    if (album.id.startsWith("custom:")) {
-                                        IconButton(onClick = { selectedAlbum = album }) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = "Manage ${album.title}")
-                                        }
+                                    IconButton(
+                                        onClick = { selectedAlbum = album },
+                                        modifier = Modifier.align(Alignment.TopEnd),
+                                    ) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Manage ${album.title}")
                                     }
                                 }
                             }
@@ -197,19 +202,34 @@ fun AlbumsScreen(
         AppModalBottomSheet(title = album.title, onDismissRequest = { selectedAlbum = null }) {
             TextButton(
                 onClick = {
-                    renameText = album.title
-                    renameAlbum = album
+                    val albumName = album.title
                     selectedAlbum = null
+                    com.bytecoder.galleria.feature.cloudbackup.queueAlbumBackupWithFeedback(
+                        context = context,
+                        scope = scope,
+                        appContainer = appContainer,
+                        albumName = albumName,
+                    )
                 },
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Rename album") }
-            TextButton(
-                onClick = {
-                    viewModel.delete(album.title)
-                    selectedAlbum = null
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Delete album", color = MaterialTheme.colorScheme.error) }
+            ) { Text("Back up album") }
+            if (album.id.startsWith("custom:")) {
+                TextButton(
+                    onClick = {
+                        renameText = album.title
+                        renameAlbum = album
+                        selectedAlbum = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Rename album") }
+                TextButton(
+                    onClick = {
+                        viewModel.delete(album.title)
+                        selectedAlbum = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Delete album", color = MaterialTheme.colorScheme.error) }
+            }
         }
     }
 

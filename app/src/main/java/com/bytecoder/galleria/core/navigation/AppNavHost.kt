@@ -112,6 +112,8 @@ private const val APP_UNLOCK_ROUTE = "app/unlock"
 private const val CAMERA_ROUTE = "collection/camera"
 private const val WHATSAPP_ROUTE = "collection/whatsapp"
 private const val WIDGET_SETTINGS_ROUTE = "settings/widgets"
+private const val CLOUD_BACKUP_ROUTE = "settings/cloud_backup"
+private const val BACKUP_HISTORY_ROUTE = "settings/cloud_backup/history"
 private const val WHATS_NEW_ROUTE = "more/whats-new"
 private const val ABOUT_ROUTE = "more/about"
 
@@ -285,11 +287,27 @@ fun AppNavHost(appContainer: AppContainer) {
                 SplashScreen(onContinue = { navController.navigate(ONBOARDING_ROUTE) })
             }
             composable(ONBOARDING_ROUTE) {
-                OnboardingScreen(onContinue = {
-                    navController.navigate(PERMISSION_ROUTE) {
-                        popUpTo(ONBOARDING_ROUTE) { inclusive = true }
-                    }
-                })
+                val backupPrefs by appContainer.backupPreferencesRepository.preferences.collectAsStateWithLifecycle()
+                OnboardingScreen(
+                    showCloudBackupIntro = !backupPrefs.onboardingSeen,
+                    onContinue = {
+                        navController.navigate(PERMISSION_ROUTE) {
+                            popUpTo(ONBOARDING_ROUTE) { inclusive = true }
+                        }
+                    },
+                    onExploreCloudBackup = {
+                        appContainer.backupPreferencesRepository.update { it.copy(onboardingSeen = true) }
+                        navController.navigate(CLOUD_BACKUP_ROUTE) {
+                            popUpTo(ONBOARDING_ROUTE) { inclusive = true }
+                        }
+                    },
+                    onSkipCloudBackup = {
+                        appContainer.backupPreferencesRepository.update { it.copy(onboardingSeen = true) }
+                        navController.navigate(PERMISSION_ROUTE) {
+                            popUpTo(ONBOARDING_ROUTE) { inclusive = true }
+                        }
+                    },
+                )
             }
             composable(PERMISSION_ROUTE) {
                 PermissionScreen(
@@ -314,6 +332,7 @@ fun AppNavHost(appContainer: AppContainer) {
                     onSelectionModeChanged = { selectionModeActive = it },
                     onProfileItemSelected = { item ->
                         when (item) {
+                            "Cloud Backup" -> navController.navigate(CLOUD_BACKUP_ROUTE)
                             "Settings" -> navController.navigate(SETTINGS_ROUTE)
                             "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
                             "About" -> navController.navigate(ABOUT_ROUTE)
@@ -335,6 +354,7 @@ fun AppNavHost(appContainer: AppContainer) {
                     onOpenAlbum = { name -> navController.navigate("album/${Uri.encode(name)}") },
                     onProfileItemSelected = { item ->
                         when (item) {
+                            "Cloud Backup" -> navController.navigate(CLOUD_BACKUP_ROUTE)
                             "Settings" -> navController.navigate(SETTINGS_ROUTE)
                             "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
                             "About" -> navController.navigate(ABOUT_ROUTE)
@@ -408,6 +428,7 @@ fun AppNavHost(appContainer: AppContainer) {
                     onBack = { navController.popBackStack() },
                     onOpenDetail = { title ->
                         when (title) {
+                            "Cloud Backup" -> navController.navigate(CLOUD_BACKUP_ROUTE)
                             "Widgets" -> navController.navigate(WIDGET_SETTINGS_ROUTE)
                             "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
                             "About" -> navController.navigate(ABOUT_ROUTE)
@@ -498,6 +519,19 @@ fun AppNavHost(appContainer: AppContainer) {
                 })
             }
             composable(WIDGET_SETTINGS_ROUTE) { WidgetSettingsScreen(onBack = { navController.popBackStack() }) }
+            composable(CLOUD_BACKUP_ROUTE) {
+                com.bytecoder.galleria.feature.cloudbackup.CloudBackupScreen(
+                    appContainer = appContainer,
+                    onBack = { navController.popBackStack() },
+                    onOpenHistory = { navController.navigate(BACKUP_HISTORY_ROUTE) },
+                )
+            }
+            composable(BACKUP_HISTORY_ROUTE) {
+                com.bytecoder.galleria.feature.cloudbackup.BackupHistoryScreen(
+                    appContainer = appContainer,
+                    onBack = { navController.popBackStack() },
+                )
+            }
             composable(WHATS_NEW_ROUTE) { WhatsNewScreen(onBack = { navController.popBackStack() }) }
             composable(ABOUT_ROUTE) { AboutScreen(onBack = { navController.popBackStack() }, onAction = { action -> openAboutAction(context, action) }) }
         }

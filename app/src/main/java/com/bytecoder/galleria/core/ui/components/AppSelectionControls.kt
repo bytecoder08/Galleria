@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
@@ -50,8 +51,9 @@ fun AppSelectionToolbar(
     onAddToAlbum: (() -> Unit)? = null,
     onMoveToVault: (() -> Unit)? = null,
     onSlideshow: (() -> Unit)? = null,
+    onBackUp: (() -> Unit)? = null,
 ) {
-    val hasExtraActions = onCopy != null || onMove != null || onAddToAlbum != null || onMoveToVault != null || onSlideshow != null
+    val hasExtraActions = onCopy != null || onMove != null || onAddToAlbum != null || onMoveToVault != null || onSlideshow != null || onBackUp != null
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -123,6 +125,13 @@ fun AppSelectionToolbar(
                             text = { Text("Slideshow") },
                             onClick = { onMoreExpandedChange(false); callback() },
                             leadingIcon = { Icon(Icons.Default.PlayArrow, null) },
+                        )
+                    }
+                    onBackUp?.let { callback ->
+                        DropdownMenuItem(
+                            text = { Text("Back up selected items") },
+                            onClick = { onMoreExpandedChange(false); callback() },
+                            leadingIcon = { Icon(Icons.Default.CloudUpload, null) },
                         )
                     }
                 }

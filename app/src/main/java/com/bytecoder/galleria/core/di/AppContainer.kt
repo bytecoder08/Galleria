@@ -190,4 +190,68 @@ class AppContainer(context: Context) {
     val saveRecentSearchUseCase = SaveRecentSearchUseCase(searchHistoryRepository)
     val removeRecentSearchUseCase = RemoveRecentSearchUseCase(searchHistoryRepository)
     val clearRecentSearchesUseCase = ClearRecentSearchesUseCase(searchHistoryRepository)
+
+    // Google Drive Cloud Backup composition root
+    val appContext: Context = context.applicationContext
+    private val backupDatabase by lazy {
+        com.bytecoder.galleria.data.datasource.local.GalleriaBackupDatabase.create(context)
+    }
+    private val secureCredentialStore by lazy {
+        com.bytecoder.galleria.data.datasource.local.SecureCredentialStore(
+            context.getSharedPreferences("cloud_auth_secure", Context.MODE_PRIVATE),
+        )
+    }
+    private val googleAuthDataSource by lazy {
+        com.bytecoder.galleria.data.datasource.remote.GoogleAuthDataSource(
+            context = context.applicationContext,
+            credentialStore = secureCredentialStore,
+        )
+    }
+    private val googleDriveApiClient by lazy {
+        com.bytecoder.galleria.data.datasource.remote.GoogleDriveApiClient()
+    }
+    val backupPreferencesRepository: com.bytecoder.galleria.domain.repository.BackupPreferencesRepository by lazy {
+        com.bytecoder.galleria.data.repository.BackupPreferencesRepositoryImpl(
+            com.bytecoder.galleria.data.datasource.local.BackupPreferencesDataSource(
+                context.getSharedPreferences("cloud_backup_preferences", Context.MODE_PRIVATE),
+            ),
+        )
+    }
+    val cloudAuthRepository: com.bytecoder.galleria.domain.repository.CloudAuthRepository by lazy {
+        com.bytecoder.galleria.data.repository.CloudAuthRepositoryImpl(
+            authDataSource = googleAuthDataSource,
+            cloudFolderDao = backupDatabase.cloudFolderDao(),
+        )
+    }
+    val cloudBackupRepository: com.bytecoder.galleria.domain.repository.CloudBackupRepository by lazy {
+        com.bytecoder.galleria.data.repository.CloudBackupRepositoryImpl(
+            contentResolver = context.contentResolver,
+            backupDao = backupDatabase.backupDao(),
+            cloudFolderDao = backupDatabase.cloudFolderDao(),
+            driveApiClient = googleDriveApiClient,
+            authRepository = cloudAuthRepository,
+            preferencesRepository = backupPreferencesRepository,
+            mediaRepository = mediaRepository,
+            mediaCollectionRepository = mediaCollectionRepository,
+            mapper = com.bytecoder.galleria.data.mapper.BackupRecordMapper(),
+        )
+    }
+    val observeBackupHistoryUseCase by lazy { com.bytecoder.galleria.domain.usecase.ObserveBackupHistoryUseCase(cloudBackupRepository) }
+    val observeBackupSummaryUseCase by lazy { com.bytecoder.galleria.domain.usecase.ObserveBackupSummaryUseCase(cloudBackupRepository) }
+    val observeBackupProgressUseCase by lazy { com.bytecoder.galleria.domain.usecase.ObserveBackupProgressUseCase(cloudBackupRepository) }
+    val queueMediaBackupUseCase by lazy { com.bytecoder.galleria.domain.usecase.QueueMediaBackupUseCase(cloudBackupRepository) }
+    val queueAlbumBackupUseCase by lazy { com.bytecoder.galleria.domain.usecase.QueueAlbumBackupUseCase(cloudBackupRepository) }
+    val queueFolderBackupUseCase by lazy { com.bytecoder.galleria.domain.usecase.QueueFolderBackupUseCase(cloudBackupRepository) }
+    val runCloudBackupUseCase by lazy { com.bytecoder.galleria.domain.usecase.RunCloudBackupUseCase(cloudBackupRepository) }
+    val pauseBackupUseCase by lazy { com.bytecoder.galleria.domain.usecase.PauseBackupUseCase(cloudBackupRepository) }
+    val resumeBackupUseCase by lazy { com.bytecoder.galleria.domain.usecase.ResumeBackupUseCase(cloudBackupRepository) }
+    val retryFailedBackupsUseCase by lazy { com.bytecoder.galleria.domain.usecase.RetryFailedBackupsUseCase(cloudBackupRepository) }
+    val restoreBackupRecordUseCase by lazy { com.bytecoder.galleria.domain.usecase.RestoreBackupRecordUseCase(cloudBackupRepository) }
+    val restoreBackupAlbumUseCase by lazy { com.bytecoder.galleria.domain.usecase.RestoreBackupAlbumUseCase(cloudBackupRepository) }
+    val restoreAllBackupsUseCase by lazy { com.bytecoder.galleria.domain.usecase.RestoreAllBackupsUseCase(cloudBackupRepository) }
+    val deleteCloudBackupUseCase by lazy { com.bytecoder.galleria.domain.usecase.DeleteCloudBackupUseCase(cloudBackupRepository) }
+    val deleteCloudAlbumUseCase by lazy { com.bytecoder.galleria.domain.usecase.DeleteCloudAlbumUseCase(cloudBackupRepository) }
+    val clearBackupQueueUseCase by lazy { com.bytecoder.galleria.domain.usecase.ClearBackupQueueUseCase(cloudBackupRepository) }
+    val removeBackupRecordsFromListUseCase by lazy { com.bytecoder.galleria.domain.usecase.RemoveBackupRecordsFromListUseCase(cloudBackupRepository) }
+    val retrySelectedBackupsUseCase by lazy { com.bytecoder.galleria.domain.usecase.RetrySelectedBackupsUseCase(cloudBackupRepository) }
 }

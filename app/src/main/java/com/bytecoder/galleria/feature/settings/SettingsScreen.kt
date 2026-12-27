@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -29,6 +30,7 @@ import com.bytecoder.galleria.core.ui.components.AppTopBar
 fun SettingsScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit) {
     val settings = listOf(
         "Experience" to listOf("Appearance", "Notifications"),
+        "Backup" to listOf("Cloud Backup"),
         "Privacy & access" to listOf("Permissions"),
         "Widgets" to listOf("Image widget"),
         "Support" to listOf(
@@ -63,6 +65,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit) {
                             Icon(
                                 imageVector = when (title) {
                                     "Appearance" -> Icons.Default.Palette
+                                    "Cloud Backup" -> Icons.Default.Cloud
                                     "Permissions" -> Icons.Default.Security
                                     "Notifications" -> Icons.Default.Notifications
                                     "Help and support" -> Icons.AutoMirrored.Filled.HelpOutline

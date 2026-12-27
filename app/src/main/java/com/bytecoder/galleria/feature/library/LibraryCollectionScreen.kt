@@ -185,6 +185,18 @@ fun LibraryCollectionScreen(
                         }
                     }
                 },
+                onBackUp = if (isRecycleBin) null else {
+                    {
+                        val itemsToBackUp = selectedMedia
+                        selectedIds = emptySet()
+                        com.bytecoder.galleria.feature.cloudbackup.queueMediaBackupWithFeedback(
+                            context = context,
+                            scope = scope,
+                            appContainer = appContainer,
+                            items = itemsToBackUp,
+                        )
+                    }
+                },
             )
         } else {
             AppTopBar(

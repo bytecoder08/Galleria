@@ -13,7 +13,14 @@ class GetCollectionMediaUseCase(
 ) {
     operator fun invoke(collectionName: String): Flow<List<MediaItem>> {
         val vaultFlow = vaultRepository?.observeMediaIds() ?: flowOf(emptySet())
-        return combine(repository.observeMediaInCollection(collectionName), vaultFlow) { media, vaultIds ->
+        val source = if (collectionName.equals("Downloads", ignoreCase = true) ||
+            collectionName.equals("Download", ignoreCase = true)
+        ) {
+            repository.observeDownloads()
+        } else {
+            repository.observeMediaInCollection(collectionName)
+        }
+        return combine(source, vaultFlow) { media, vaultIds ->
             media.filterNot { it.id in vaultIds }
         }
     }

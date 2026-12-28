@@ -114,6 +114,12 @@ private const val WHATSAPP_ROUTE = "collection/whatsapp"
 private const val WIDGET_SETTINGS_ROUTE = "settings/widgets"
 private const val CLOUD_BACKUP_ROUTE = "settings/cloud_backup"
 private const val BACKUP_HISTORY_ROUTE = "settings/cloud_backup/history"
+private const val PROFILE_ROUTE = "profile"
+private const val PRIVACY_POLICY_ROUTE = "settings/privacy"
+private const val SECURITY_ROUTE = "settings/security"
+private const val TERMS_ROUTE = "settings/terms"
+private const val SUPPORT_ROUTE = "settings/support"
+private const val SMART_ALBUM_ROUTE = "smart_album/{category}"
 private const val WHATS_NEW_ROUTE = "more/whats-new"
 private const val ABOUT_ROUTE = "more/about"
 
@@ -284,17 +290,16 @@ fun AppNavHost(appContainer: AppContainer) {
             },
         ) {
             composable(SPLASH_ROUTE) {
-                SplashScreen(onContinue = { navController.navigate(ONBOARDING_ROUTE) })
+                SplashScreen(onContinue = {
+                    val seen = appContainer.backupPreferencesRepository.current().onboardingSeen
+                    val next = if (seen) PERMISSION_ROUTE else ONBOARDING_ROUTE
+                    navController.navigate(next) {
+                        popUpTo(SPLASH_ROUTE) { inclusive = true }
+                    }
+                })
             }
             composable(ONBOARDING_ROUTE) {
-                val backupPrefs by appContainer.backupPreferencesRepository.preferences.collectAsStateWithLifecycle()
                 OnboardingScreen(
-                    showCloudBackupIntro = !backupPrefs.onboardingSeen,
-                    onContinue = {
-                        navController.navigate(PERMISSION_ROUTE) {
-                            popUpTo(ONBOARDING_ROUTE) { inclusive = true }
-                        }
-                    },
                     onExploreCloudBackup = {
                         appContainer.backupPreferencesRepository.update { it.copy(onboardingSeen = true) }
                         navController.navigate(CLOUD_BACKUP_ROUTE) {
@@ -310,12 +315,43 @@ fun AppNavHost(appContainer: AppContainer) {
                 )
             }
             composable(PERMISSION_ROUTE) {
+                var permCheckTick by remember { mutableStateOf(0) }
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            permCheckTick++
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                val hasAccess = remember(permCheckTick, permissionDenied) {
+                    MediaPermissionManager.hasAnyMediaAccess(context)
+                }
+                val isPartial = remember(permCheckTick, permissionDenied) {
+                    MediaPermissionManager.hasSelectedMediaAccess(context) &&
+                        !MediaPermissionManager.hasFullMediaAccess(context)
+                }
+                LaunchedEffect(hasAccess) {
+                    if (hasAccess) permissionDenied = false
+                }
                 PermissionScreen(
-                    hasAccess = MediaPermissionManager.hasAnyMediaAccess(context),
-                    permissionDenied = permissionDenied,
-                    onContinue = { mediaPermissionLauncher.launch(MediaPermissionManager.requiredPermissions()) },
+                    hasAccess = hasAccess,
+                    isPartialAccess = isPartial,
+                    permissionDenied = permissionDenied && !hasAccess,
+                    onContinue = {
+                        if (hasAccess) {
+                            navController.navigate(RECENT_ROUTE) {
+                                popUpTo(PERMISSION_ROUTE) { inclusive = true }
+                            }
+                        } else {
+                            mediaPermissionLauncher.launch(MediaPermissionManager.requiredPermissions())
+                        }
+                    },
                     onOpenSettings = {
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                        )
                     },
                     onBack = { navController.popBackStack() },
                 )
@@ -332,10 +368,10 @@ fun AppNavHost(appContainer: AppContainer) {
                     onSelectionModeChanged = { selectionModeActive = it },
                     onProfileItemSelected = { item ->
                         when (item) {
+                            "Profile" -> navController.navigate(PROFILE_ROUTE)
                             "Cloud Backup" -> navController.navigate(CLOUD_BACKUP_ROUTE)
                             "Settings" -> navController.navigate(SETTINGS_ROUTE)
                             "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
-                            "About" -> navController.navigate(ABOUT_ROUTE)
                             else -> { selectedDetailTitle = item; activeSheet = AppSheet.MoreDetail }
                         }
                     },
@@ -352,12 +388,13 @@ fun AppNavHost(appContainer: AppContainer) {
                     profile = profile,
                     onCreateAlbum = { activeSheet = AppSheet.CreateAlbum },
                     onOpenAlbum = { name -> navController.navigate("album/${Uri.encode(name)}") },
+                    onOpenSmartAlbum = { category -> navController.navigate("smart_album/${Uri.encode(category)}") },
                     onProfileItemSelected = { item ->
                         when (item) {
+                            "Profile" -> navController.navigate(PROFILE_ROUTE)
                             "Cloud Backup" -> navController.navigate(CLOUD_BACKUP_ROUTE)
                             "Settings" -> navController.navigate(SETTINGS_ROUTE)
                             "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
-                            "About" -> navController.navigate(ABOUT_ROUTE)
                             else -> { selectedDetailTitle = item; activeSheet = AppSheet.MoreDetail }
                         }
                     },
@@ -380,6 +417,8 @@ fun AppNavHost(appContainer: AppContainer) {
                     onOpenDetail = { title -> selectedDetailTitle = title; activeSheet = AppSheet.MoreDetail },
                     onOpenSpecial = { title ->
                         when (title) {
+                            "Profile" -> navController.navigate(PROFILE_ROUTE)
+                            "Cloud Backup" -> navController.navigate(CLOUD_BACKUP_ROUTE)
                             "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
                             "About" -> navController.navigate(ABOUT_ROUTE)
                         }
@@ -429,6 +468,10 @@ fun AppNavHost(appContainer: AppContainer) {
                     onOpenDetail = { title ->
                         when (title) {
                             "Cloud Backup" -> navController.navigate(CLOUD_BACKUP_ROUTE)
+                            "Privacy Policy" -> navController.navigate(PRIVACY_POLICY_ROUTE)
+                            "Security" -> navController.navigate(SECURITY_ROUTE)
+                            "Terms of Service" -> navController.navigate(TERMS_ROUTE)
+                            "Support" -> navController.navigate(SUPPORT_ROUTE)
                             "Widgets" -> navController.navigate(WIDGET_SETTINGS_ROUTE)
                             "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
                             "About" -> navController.navigate(ABOUT_ROUTE)
@@ -532,8 +575,62 @@ fun AppNavHost(appContainer: AppContainer) {
                     onBack = { navController.popBackStack() },
                 )
             }
+            composable(PROFILE_ROUTE) {
+                com.bytecoder.galleria.feature.profile.ProfileScreen(
+                    onBack = { navController.popBackStack() },
+                    onAction = { action ->
+                        if (action == "Cloud Backup") navController.navigate(CLOUD_BACKUP_ROUTE)
+                    },
+                    appContainer = appContainer,
+                )
+            }
+            composable(PRIVACY_POLICY_ROUTE) {
+                com.bytecoder.galleria.feature.settings.legal.PrivacyPolicyScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(SECURITY_ROUTE) {
+                com.bytecoder.galleria.feature.settings.legal.SecurityScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(TERMS_ROUTE) {
+                com.bytecoder.galleria.feature.settings.legal.TermsOfServiceScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(SUPPORT_ROUTE) {
+                com.bytecoder.galleria.feature.settings.legal.SupportScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(SMART_ALBUM_ROUTE) { entry ->
+                val category = entry.arguments?.getString("category")?.let(Uri::decode) ?: return@composable
+                com.bytecoder.galleria.feature.smartalbums.SmartAlbumDetailScreen(
+                    appContainer = appContainer,
+                    categoryName = category,
+                    onBack = { navController.popBackStack() },
+                    onOpenViewer = { media ->
+                        selectedMediaId = media.id
+                        navController.navigate("viewer/${media.id}")
+                    },
+                )
+            }
             composable(WHATS_NEW_ROUTE) { WhatsNewScreen(onBack = { navController.popBackStack() }) }
-            composable(ABOUT_ROUTE) { AboutScreen(onBack = { navController.popBackStack() }, onAction = { action -> openAboutAction(context, action) }) }
+            composable(ABOUT_ROUTE) {
+                AboutScreen(
+                    onBack = { navController.popBackStack() },
+                    onAction = { action ->
+                        when (action) {
+                            "Privacy Policy" -> navController.navigate(PRIVACY_POLICY_ROUTE)
+                            "Terms of Service" -> navController.navigate(TERMS_ROUTE)
+                            "Support" -> navController.navigate(SUPPORT_ROUTE)
+                            "What's new" -> navController.navigate(WHATS_NEW_ROUTE)
+                            else -> openAboutAction(context, action)
+                        }
+                    },
+                )
+            }
         }
     }
     if (activeSheet != null) {
@@ -745,7 +842,25 @@ fun AppNavHost(appContainer: AppContainer) {
 
 private fun openAboutAction(context: android.content.Context, action: String) {
     when (action) {
-        "Privacy policy" -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/privacy")))
-        "Terms of service" -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/terms")))
+        "Website" -> runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://galleria.app")))
+        }
+        "Share App" -> runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "Check out Galleria — a fast, private Android gallery app.")
+            }
+            context.startActivity(Intent.createChooser(intent, "Share Galleria"))
+        }
+        "Rate Us" -> runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}")),
+            )
+        }
+        "Licenses" -> Toast.makeText(
+            context,
+            "Built with Jetpack Compose, Material 3, Coil, Media3, Room, WorkManager, Play Services Auth, and ML Kit.",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 }

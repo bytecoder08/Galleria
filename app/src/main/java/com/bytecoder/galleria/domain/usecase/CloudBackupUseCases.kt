@@ -55,17 +55,25 @@ class RetryFailedBackupsUseCase(private val repository: CloudBackupRepository) {
 }
 
 class RestoreBackupRecordUseCase(private val repository: CloudBackupRepository) {
-    suspend operator fun invoke(record: BackupRecord, onProgress: (Long, Long) -> Unit = { _, _ -> }): Result<Unit> =
+    suspend operator fun invoke(
+        record: BackupRecord,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ): Result<com.bytecoder.galleria.domain.repository.RestoreItemOutcome> =
         repository.restoreRecord(record, onProgress)
 }
 
 class RestoreBackupAlbumUseCase(private val repository: CloudBackupRepository) {
-    suspend operator fun invoke(albumName: String, onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): Result<Int> =
+    suspend operator fun invoke(
+        albumName: String,
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
+    ): Result<com.bytecoder.galleria.domain.repository.RestoreBatchResult> =
         repository.restoreAlbum(albumName, onProgress)
 }
 
 class RestoreAllBackupsUseCase(private val repository: CloudBackupRepository) {
-    suspend operator fun invoke(onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): Result<Int> =
+    suspend operator fun invoke(
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
+    ): Result<com.bytecoder.galleria.domain.repository.RestoreBatchResult> =
         repository.restoreAll(onProgress)
 }
 

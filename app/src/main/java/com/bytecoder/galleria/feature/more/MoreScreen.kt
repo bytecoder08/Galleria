@@ -49,6 +49,8 @@ fun MoreScreen(
             profile = profile,
             onProfileItemSelected = { item ->
                 when (item) {
+                    "Profile" -> onOpenSpecial("Profile")
+                    "Cloud Backup" -> onOpenSpecial("Cloud Backup")
                     "Settings" -> onOpenSettings()
                     "What's new" -> onOpenSpecial("What's new")
                     else -> onOpenDetail(item)

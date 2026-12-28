@@ -2,6 +2,7 @@ package com.bytecoder.galleria.feature.settings.detail
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,10 +21,17 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bytecoder.galleria.core.di.AppContainer
@@ -32,17 +40,53 @@ import com.bytecoder.galleria.core.ui.components.AppActionRow
 
 @Composable
 fun SettingsDetailScreen(appContainer: AppContainer, title: String, onBack: () -> Unit = {}) {
-    val viewModel: SettingsDetailViewModel = viewModel(factory = SettingsDetailViewModelFactory(appContainer.getSettingsUseCase, appContainer.updateSettingsUseCase))
+    val viewModel: SettingsDetailViewModel = viewModel(
+        factory = SettingsDetailViewModelFactory(appContainer.getSettingsUseCase, appContainer.updateSettingsUseCase),
+    )
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val hasMediaAccess = MediaPermissionManager.hasMediaAccess(context)
-    val rows = when (title) {
-        "Permissions" -> listOf("Photos and videos" to if (hasMediaAccess) "Allowed" else "Required", "Notifications" to "Allowed")
-        "Notifications" -> listOf("New memories" to if (settings.newMemoriesNotifications) "On" else "Off")
-        "Help and support" -> listOf("Help center" to "Galleria help", "Contact support" to "Email support")
-        "What's new" -> listOf("Latest release" to "v1.0.0")
-        else -> listOf("Theme" to settings.theme, "Grid density" to settings.gridDensity)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember { mutableIntStateOf(0) }
+
+    // Refresh real Android permission statuses every time the user returns from Settings.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    val rows = remember(title, settings, resumeTick, context) {
+        when (title) {
+            "Permissions" -> {
+                val photosStatus = when {
+                    MediaPermissionManager.hasFullPhotosAccess(context) -> "Allowed"
+                    MediaPermissionManager.hasSelectedMediaAccess(context) -> "Selected only"
+                    else -> "Denied"
+                }
+                val videosStatus = when {
+                    MediaPermissionManager.hasFullVideosAccess(context) -> "Allowed"
+                    MediaPermissionManager.hasSelectedMediaAccess(context) -> "Selected only"
+                    else -> "Denied"
+                }
+                val notificationsStatus = if (MediaPermissionManager.hasNotificationAccess(context)) "Allowed" else "Denied"
+                listOf(
+                    "Photos and videos" to MediaPermissionManager.mediaAccessStatusLabel(context),
+                    "Photos" to photosStatus,
+                    "Videos" to videosStatus,
+                    "Notifications" to notificationsStatus,
+                )
+            }
+            "Notifications" -> listOf("New memories" to if (settings.newMemoriesNotifications) "On" else "Off")
+            "Help and support" -> listOf("Help center" to "Galleria help", "Contact support" to "Email support")
+            "What's new" -> listOf("Latest release" to "Current build")
+            else -> listOf("Theme" to settings.theme, "Grid density" to settings.gridDensity)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -52,36 +96,57 @@ fun SettingsDetailScreen(appContainer: AppContainer, title: String, onBack: () -
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         rows.forEach { (rowTitle, value) ->
-                AppActionRow(
-                    rowTitle,
-                    leadingContent = {
-                        Icon(
-                            imageVector = when (title) {
-                                "Permissions" -> Icons.Default.Security
-                                "Notifications" -> Icons.Default.Notifications
-                                "Help and support" -> Icons.AutoMirrored.Filled.HelpOutline
-                                "What's new" -> Icons.Default.AutoAwesome
-                                else -> if (rowTitle == "Grid density") Icons.Default.GridView else Icons.Default.Palette
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    trailingText = value,
-                    onClick = {
-                        when {
-                            title == "Permissions" -> context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                            title == "Notifications" -> viewModel.update(settings.copy(newMemoriesNotifications = !settings.newMemoriesNotifications))
-                            title == "Appearance" && rowTitle == "Theme" -> {
-                                val next = when (settings.theme) { "System default" -> "Light"; "Light" -> "Dark"; else -> "System default" }
-                                viewModel.update(settings.copy(theme = next))
+            AppActionRow(
+                rowTitle,
+                leadingContent = {
+                    Icon(
+                        imageVector = when {
+                            title == "Permissions" && rowTitle == "Notifications" -> Icons.Default.Notifications
+                            title == "Permissions" -> Icons.Default.Security
+                            title == "Notifications" -> Icons.Default.Notifications
+                            title == "Help and support" -> Icons.AutoMirrored.Filled.HelpOutline
+                            title == "What's new" -> Icons.Default.AutoAwesome
+                            else -> if (rowTitle == "Grid density") Icons.Default.GridView else Icons.Default.Palette
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                trailingText = value,
+                onClick = {
+                    when {
+                        title == "Permissions" && rowTitle == "Notifications" -> {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                            } else {
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
                             }
-                            title == "Appearance" && rowTitle == "Grid density" -> {
-                                viewModel.update(settings.copy(gridDensity = if (settings.gridDensity == "Comfortable") "Compact" else "Comfortable"))
+                            runCatching { context.startActivity(intent) }
+                        }
+                        title == "Permissions" -> {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                                )
                             }
                         }
-                    },
-                )
+                        title == "Notifications" -> viewModel.update(settings.copy(newMemoriesNotifications = !settings.newMemoriesNotifications))
+                        title == "Appearance" && rowTitle == "Theme" -> {
+                            val next = when (settings.theme) {
+                                "System default" -> "Light"
+                                "Light" -> "Dark"
+                                else -> "System default"
+                            }
+                            viewModel.update(settings.copy(theme = next))
+                        }
+                        title == "Appearance" && rowTitle == "Grid density" -> {
+                            viewModel.update(settings.copy(gridDensity = if (settings.gridDensity == "Comfortable") "Compact" else "Comfortable"))
+                        }
+                    }
+                },
+            )
         }
     }
 }

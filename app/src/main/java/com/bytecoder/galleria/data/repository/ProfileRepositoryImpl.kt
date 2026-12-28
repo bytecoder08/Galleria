@@ -11,6 +11,8 @@ class ProfileRepositoryImpl(private val dataSource: ProfilePreferencesDataSource
     override fun observeProfile(): Flow<LocalProfile> = dataSource.profile
     override fun updateName(name: String) = dataSource.updateName(name)
     override fun updatePhoto(path: String) = dataSource.updatePhoto(path)
+    override fun setPhotoSource(source: String) = dataSource.setPhotoSource(source)
+    override fun updateGooglePhotoUrl(url: String?) = dataSource.updateGooglePhotoUrl(url)
     override fun removePhoto() = dataSource.removePhoto()
     override suspend fun loadPreview(sourceUri: Uri): Bitmap? = dataSource.loadPreview(sourceUri)
     override suspend fun cropAndSavePhoto(

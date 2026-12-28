@@ -76,6 +76,8 @@ fun CloudBackupScreen(
     var showDisconnectConfirm by remember { mutableStateOf(false) }
     var showRestoreAllConfirm by remember { mutableStateOf(false) }
     var showClearQueueConfirm by remember { mutableStateOf(false) }
+    var showAutoBackupConfigDialog by remember { mutableStateOf(false) }
+    val allAlbums by appContainer.getAlbumsUseCase().collectAsStateWithLifecycle(initialValue = emptyList())
 
     val authLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -278,11 +280,31 @@ fun CloudBackupScreen(
             SectionHeader("Automatic backup")
             ToggleRow(
                 title = "Automatic backup",
-                subtitle = "Periodically upload new photos and videos in the background",
+                subtitle = if (!prefs.autoBackup) {
+                    "Periodically upload new matching media in the background"
+                } else {
+                    val scopeLabel = if (prefs.autoBackupScope == com.bytecoder.galleria.domain.model.BackupPreferences.SCOPE_ALL_MEDIA) {
+                        "All media"
+                    } else {
+                        "${prefs.selectedAlbums.size} selected album(s)"
+                    }
+                    "On · $scopeLabel"
+                },
                 checked = prefs.autoBackup,
                 enabled = prefs.enabled,
-                onCheckedChange = { auto -> viewModel.updatePreferences { it.copy(autoBackup = auto) } },
+                onCheckedChange = { auto ->
+                    if (auto && !prefs.autoBackupConfigured) {
+                        showAutoBackupConfigDialog = true
+                    } else {
+                        viewModel.updatePreferences { it.copy(autoBackup = auto) }
+                    }
+                },
             )
+            if (prefs.enabled) {
+                TextButton(onClick = { showAutoBackupConfigDialog = true }) {
+                    Text("Configure automatic backup selection")
+                }
+            }
 
             // 5. Photo and Video Preferences
             SectionHeader("Photo and video preferences")
@@ -299,6 +321,13 @@ fun CloudBackupScreen(
                 checked = prefs.backupVideos,
                 enabled = prefs.enabled,
                 onCheckedChange = { v -> viewModel.updatePreferences { it.copy(backupVideos = v) } },
+            )
+            ToggleRow(
+                title = "Back up screenshots",
+                subtitle = "Include screenshot images in backups",
+                checked = prefs.backupScreenshots,
+                enabled = prefs.enabled,
+                onCheckedChange = { v -> viewModel.updatePreferences { it.copy(backupScreenshots = v) } },
             )
             ToggleRow(
                 title = "Include new albums automatically",
@@ -390,8 +419,8 @@ fun CloudBackupScreen(
     if (showRestoreAllConfirm) {
         AppConfirmationDialog(
             title = "Restore all backups?",
-            message = "This will download ${summary.photoCount + summary.videoCount} file(s) into Pictures/Movies → Galleria Restored/ without overwriting existing originals.",
-            confirmLabel = "Restore",
+            message = "This will download ${summary.photoCount + summary.videoCount} backed-up file(s) from Google Drive into Pictures/Galleria Restored/ and Movies/Galleria Restored/. Existing original files are NOT overwritten, and albums/thumbnails will refresh automatically after completion.",
+            confirmLabel = "Confirm Restore",
             onConfirm = {
                 showRestoreAllConfirm = false
                 viewModel.restoreAllCloudBackups()
@@ -410,6 +439,91 @@ fun CloudBackupScreen(
                 viewModel.clearPendingQueue()
             },
             onDismiss = { showClearQueueConfirm = false },
+        )
+    }
+
+    if (showAutoBackupConfigDialog) {
+        var draftScope by remember(prefs.autoBackupScope) { mutableStateOf(prefs.autoBackupScope) }
+        var draftAlbums by remember(prefs.selectedAlbums) { mutableStateOf(prefs.selectedAlbums) }
+        var draftPhotos by remember(prefs.backupPhotos) { mutableStateOf(prefs.backupPhotos) }
+        var draftVideos by remember(prefs.backupVideos) { mutableStateOf(prefs.backupVideos) }
+        var draftScreenshots by remember(prefs.backupScreenshots) { mutableStateOf(prefs.backupScreenshots) }
+        val albumTitles = remember(allAlbums) {
+            allAlbums.filter { !it.id.startsWith("ai:") }.map { it.title }.distinct().sorted()
+        }
+
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showAutoBackupConfigDialog = false },
+            title = { Text("Configure Automatic Backup") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Backup scope", style = MaterialTheme.typography.labelLarge)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(
+                            selected = draftScope == com.bytecoder.galleria.domain.model.BackupPreferences.SCOPE_ALL_MEDIA,
+                            onClick = { draftScope = com.bytecoder.galleria.domain.model.BackupPreferences.SCOPE_ALL_MEDIA },
+                        )
+                        Text("All media")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(
+                            selected = draftScope == com.bytecoder.galleria.domain.model.BackupPreferences.SCOPE_SELECTED_ALBUMS,
+                            onClick = { draftScope = com.bytecoder.galleria.domain.model.BackupPreferences.SCOPE_SELECTED_ALBUMS },
+                        )
+                        Text("Selected albums only")
+                    }
+                    if (draftScope == com.bytecoder.galleria.domain.model.BackupPreferences.SCOPE_SELECTED_ALBUMS) {
+                        albumTitles.forEach { albumTitle ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = albumTitle in draftAlbums,
+                                    onCheckedChange = { checked ->
+                                        draftAlbums = if (checked) draftAlbums + albumTitle else draftAlbums - albumTitle
+                                    },
+                                )
+                                Text(albumTitle)
+                            }
+                        }
+                    }
+                    Text("Media types", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = draftPhotos, onCheckedChange = { draftPhotos = it })
+                        Text("Photos")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = draftVideos, onCheckedChange = { draftVideos = it })
+                        Text("Videos")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = draftScreenshots, onCheckedChange = { draftScreenshots = it })
+                        Text("Screenshots")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updatePreferences {
+                            it.copy(
+                                autoBackup = true,
+                                autoBackupConfigured = true,
+                                autoBackupScope = draftScope,
+                                selectedAlbums = draftAlbums,
+                                backupPhotos = draftPhotos,
+                                backupVideos = draftVideos,
+                                backupScreenshots = draftScreenshots,
+                            )
+                        }
+                        showAutoBackupConfigDialog = false
+                    },
+                ) { Text("Save & Enable") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoBackupConfigDialog = false }) { Text("Cancel") }
+            },
         )
     }
 }

@@ -8,6 +8,7 @@ import android.util.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,8 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import coil.ImageLoader
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.decode.DataSource
 import coil.fetch.DrawableResult
 import coil.fetch.FetchResult
@@ -43,8 +45,8 @@ class VideoThumbnailFetcher(
     private val options: Options,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult? {
-        val width = options.size.width.pxOrElse { 320 }.coerceIn(64, 512)
-        val height = options.size.height.pxOrElse { 320 }.coerceIn(64, 512)
+        val width = options.size.width.pxOrElse { 360 }.coerceIn(64, 512)
+        val height = options.size.height.pxOrElse { 360 }.coerceIn(64, 512)
         val bitmap = runCatching {
             context.contentResolver.loadThumbnail(data.uri, Size(width, height), null)
         }.getOrNull() ?: runCatching {
@@ -91,9 +93,11 @@ fun AppMediaThumbnail(
             modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
-            if (isVideo) {
-                Icon(Icons.Default.PlayCircle, contentDescription = "Video", tint = MaterialTheme.colorScheme.primary)
-            }
+            Icon(
+                imageVector = if (isVideo) Icons.Default.PlayCircle else Icons.Default.BrokenImage,
+                contentDescription = if (isVideo) "Video" else null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
         }
         return
     }
@@ -101,21 +105,31 @@ fun AppMediaThumbnail(
     val context = LocalContext.current
     val request = remember(model, isVideo, context) {
         val data = if (isVideo) {
-            val uri = model as? Uri ?: runCatching { Uri.parse(model.toString()) }.getOrNull()
+            val uri = model as? Uri ?: runCatching { model.toString().toUri() }.getOrNull()
             uri?.let(::VideoThumbnailRequest) ?: model
         } else {
             model
         }
         ImageRequest.Builder(context)
             .data(data)
+            .size(360)
             .crossfade(false)
             .build()
     }
 
-    AsyncImage(
+    SubcomposeAsyncImage(
         model = request,
         contentDescription = contentDescription,
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
         contentScale = contentScale,
+        error = {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
+                Icon(
+                    imageVector = if (isVideo) Icons.Default.PlayCircle else Icons.Default.BrokenImage,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+            }
+        },
     )
 }

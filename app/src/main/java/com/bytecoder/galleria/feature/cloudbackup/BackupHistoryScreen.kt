@@ -28,14 +28,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,8 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
 import com.bytecoder.galleria.core.di.AppContainer
 import com.bytecoder.galleria.core.ui.components.AppConfirmationDialog
 import com.bytecoder.galleria.core.ui.components.AppEmptyState
@@ -92,6 +88,7 @@ fun BackupHistoryScreen(
     )
     val history by viewModel.history.collectAsStateWithLifecycle()
     val summary by viewModel.summary.collectAsStateWithLifecycle()
+    val restoreState by viewModel.restoreState.collectAsStateWithLifecycle()
 
     var selectedFilter by remember { mutableStateOf("All") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -257,6 +254,33 @@ fun BackupHistoryScreen(
                     }
                 },
             )
+        }
+
+        if (restoreState.isRestoring) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = if (restoreState.total > 0) {
+                        "Restoring ${restoreState.label} (${restoreState.completed}/${restoreState.total})"
+                    } else {
+                        "Restoring ${restoreState.label}"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (restoreState.total > 0) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { (restoreState.completed.toFloat() / restoreState.total.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
 
         LazyRow(
@@ -545,7 +569,6 @@ private fun BackupHistoryRow(
     onRecycleLocal: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val context = LocalContext.current
 
     ListItem(
         modifier = Modifier.combinedClickable(
@@ -606,21 +629,12 @@ private fun BackupHistoryRow(
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center,
                 ) {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(record.localUri.toUri())
-                            .crossfade(true)
-                            .build(),
+                    com.bytecoder.galleria.core.ui.components.AppMediaThumbnail(
+                        model = record.localUri.toUri(),
+                        isVideo = record.isVideo,
                         contentDescription = record.fileName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
-                        error = {
-                            Icon(
-                                imageVector = if (record.isVideo) Icons.Default.Videocam else Icons.Default.Image,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
                     )
                     if (record.isVideo) {
                         Box(

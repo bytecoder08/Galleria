@@ -109,6 +109,29 @@ class MediaStoreDataSource(
     private suspend fun getMediaInFolder(folderPath: String): List<MediaStoreMediaRecord> =
         queryMedia("${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf("${folderPath.trim('/')}/"))
 
+    fun observeDownloads(): Flow<List<MediaStoreMediaRecord>> = callbackFlow {
+        val mediaUri = MediaStore.Files.getContentUri("external")
+        var refreshJob: Job? = null
+        suspend fun emitLatest() = trySend(
+            queryMedia(
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME} IN (?, ?)",
+                arrayOf("Download/%", "Download", "Downloads"),
+            ),
+        )
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refreshJob?.cancel()
+                refreshJob = launch { delay(250); emitLatest() }
+            }
+        }
+        runCatching { contentResolver.registerContentObserver(mediaUri, true, observer) }
+        emitLatest()
+        awaitClose {
+            refreshJob?.cancel()
+            runCatching { contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+
     private suspend fun search(query: String): List<MediaStoreMediaRecord> =
         if (query.isBlank()) emptyList()
         else queryMedia(
@@ -133,7 +156,7 @@ class MediaStoreDataSource(
                 MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME,
             )
             val mediaSelection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)" +
-                if (selection == null) "" else " AND $selection"
+                if (selection == null) "" else " AND ($selection)"
             val mediaArgs = arrayOf(
                 MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
                 MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),

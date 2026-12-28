@@ -15,6 +15,8 @@ enum class BackupStatus {
 @Immutable
 data class BackupAccount(
     val email: String = "",
+    val displayName: String = "",
+    val photoUrl: String? = null,
     val isConnected: Boolean = false,
     val needsReauth: Boolean = false,
 )
@@ -23,14 +25,23 @@ data class BackupAccount(
 data class BackupPreferences(
     val enabled: Boolean = false,
     val autoBackup: Boolean = false,
+    val autoBackupConfigured: Boolean = false,
+    val autoBackupScope: String = SCOPE_SELECTED_ALBUMS,
+    val selectedAlbums: Set<String> = emptySet(),
     val backupPhotos: Boolean = true,
     val backupVideos: Boolean = true,
+    val backupScreenshots: Boolean = true,
     val includeNewAlbums: Boolean = true,
     val wifiOnly: Boolean = true,
     val allowMobileData: Boolean = false,
     val chargingOnly: Boolean = false,
     val onboardingSeen: Boolean = false,
-)
+) {
+    companion object {
+        const val SCOPE_ALL_MEDIA = "ALL_MEDIA"
+        const val SCOPE_SELECTED_ALBUMS = "SELECTED_ALBUMS"
+    }
+}
 
 @Immutable
 data class BackupRecord(

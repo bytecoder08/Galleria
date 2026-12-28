@@ -60,6 +60,11 @@ class MediaRepositoryImpl(
             records.map(mediaItemMapper::toDomain)
         }.distinctUntilChanged()
 
+    override fun observeDownloads(): Flow<List<MediaItem>> =
+        mediaStoreDataSource.observeDownloads().map { records ->
+            records.map(mediaItemMapper::toDomain).distinctBy { it.id }
+        }.distinctUntilChanged()
+
     override fun searchMedia(query: String): Flow<List<MediaItem>> =
         mediaStoreDataSource.searchMedia(query).map { records ->
             records.map(mediaItemMapper::toDomain)

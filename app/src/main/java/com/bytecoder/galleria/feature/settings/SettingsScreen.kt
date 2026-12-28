@@ -12,9 +12,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Icon
@@ -31,10 +34,11 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit) {
     val settings = listOf(
         "Experience" to listOf("Appearance", "Notifications"),
         "Backup" to listOf("Cloud Backup"),
-        "Privacy & access" to listOf("Permissions"),
+        "Privacy & security" to listOf("Permissions", "Security", "Privacy Policy"),
         "Widgets" to listOf("Image widget"),
-        "Support" to listOf(
-            "Help and support",
+        "Support & legal" to listOf(
+            "Support",
+            "Terms of Service",
             "What's new",
             "About Galleria",
         ),
@@ -59,30 +63,39 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDetail: (String) -> Unit) {
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     rows.forEach { title ->
-                    AppActionRow(
-                        title = title,
-                        leadingContent = {
-                            Icon(
-                                imageVector = when (title) {
-                                    "Appearance" -> Icons.Default.Palette
-                                    "Cloud Backup" -> Icons.Default.Cloud
-                                    "Permissions" -> Icons.Default.Security
-                                    "Notifications" -> Icons.Default.Notifications
-                                    "Help and support" -> Icons.AutoMirrored.Filled.HelpOutline
-                                    "What's new" -> Icons.Default.AutoAwesome
-                                    "Image widget" -> Icons.Default.Widgets
-                                    else -> Icons.Default.Info
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        onClick = {
-                            onOpenDetail(if (title == "About Galleria") "About" else if (title == "Image widget") "Widgets" else title)
-                        },
-                    )
+                        AppActionRow(
+                            title = title,
+                            leadingContent = {
+                                Icon(
+                                    imageVector = when (title) {
+                                        "Appearance" -> Icons.Default.Palette
+                                        "Cloud Backup" -> Icons.Default.Cloud
+                                        "Permissions" -> Icons.Default.Security
+                                        "Security" -> Icons.Default.Lock
+                                        "Privacy Policy" -> Icons.Default.PrivacyTip
+                                        "Notifications" -> Icons.Default.Notifications
+                                        "Support" -> Icons.AutoMirrored.Filled.HelpOutline
+                                        "Terms of Service" -> Icons.Default.Description
+                                        "What's new" -> Icons.Default.AutoAwesome
+                                        "Image widget" -> Icons.Default.Widgets
+                                        else -> Icons.Default.Info
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            onClick = {
+                                onOpenDetail(
+                                    when (title) {
+                                        "About Galleria" -> "About"
+                                        "Image widget" -> "Widgets"
+                                        else -> title
+                                    },
+                                )
+                            },
+                        )
+                    }
                 }
-            }
             }
         }
     }

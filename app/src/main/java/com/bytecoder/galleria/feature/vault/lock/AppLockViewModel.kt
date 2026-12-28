@@ -40,6 +40,7 @@ class AppLockViewModel(
     fun setAuthModeEnabled(mode: String, enabled: Boolean) = appLockRepository.setAuthModeEnabled(mode, enabled)
 
     fun recordFailedAttempt(): Int = appLockRepository.recordFailedAttempt()
+    fun resetFailedAttempts() = appLockRepository.resetFailedAttempts()
     fun getFailedAttempts(): Int = appLockRepository.getFailedAttempts()
     fun getCooldownUntil(): Long = appLockRepository.getCooldownUntil()
     fun setCooldownUntil(timestampMs: Long) = appLockRepository.setCooldownUntil(timestampMs)

@@ -36,6 +36,10 @@ class App : Application(), ImageLoaderFactory {
                 this,
                 appContainer.backupPreferencesRepository.current(),
             )
+            com.bytecoder.galleria.data.worker.SmartAlbumScanWorker.schedulePeriodic(this)
+            if (com.bytecoder.galleria.core.permissions.MediaPermissionManager.hasAnyMediaAccess(this)) {
+                com.bytecoder.galleria.data.worker.SmartAlbumScanWorker.enqueueNow(this)
+            }
         }
     }
 

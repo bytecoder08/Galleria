@@ -138,6 +138,19 @@ fun VaultScreen(
             }
             Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    "Vault hides selected items from gallery views. The Vault index is encrypted with AES-256-GCM via Android Keystore.",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -241,16 +254,6 @@ fun VaultScreen(
                     .padding(bottom = 12.dp),
             ) {
                 VaultMediaSwitcher(mediaFilter) { mediaFilter = it }
-            }
-        }
-        Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 8.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("Your files are encrypted with AES-256 and kept private.", style = MaterialTheme.typography.labelMedium)
             }
         }
         if (selectionMode) {

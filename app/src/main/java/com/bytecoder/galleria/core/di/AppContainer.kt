@@ -254,4 +254,17 @@ class AppContainer(context: Context) {
     val clearBackupQueueUseCase by lazy { com.bytecoder.galleria.domain.usecase.ClearBackupQueueUseCase(cloudBackupRepository) }
     val removeBackupRecordsFromListUseCase by lazy { com.bytecoder.galleria.domain.usecase.RemoveBackupRecordsFromListUseCase(cloudBackupRepository) }
     val retrySelectedBackupsUseCase by lazy { com.bytecoder.galleria.domain.usecase.RetrySelectedBackupsUseCase(cloudBackupRepository) }
+
+    // On-device AI Smart Albums (shares Room DB v2)
+    val smartAlbumRepository: com.bytecoder.galleria.domain.repository.SmartAlbumRepository by lazy {
+        com.bytecoder.galleria.data.repository.SmartAlbumRepositoryImpl(
+            smartAlbumDao = backupDatabase.smartAlbumDao(),
+            analyzer = com.bytecoder.galleria.data.datasource.local.SmartAlbumAnalyzer(
+                context = context.applicationContext,
+                contentResolver = context.contentResolver,
+            ),
+            mediaRepository = mediaRepository,
+            vaultRepository = vaultRepository,
+        )
+    }
 }

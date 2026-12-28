@@ -8,6 +8,8 @@ interface ProfileRepository {
     fun observeProfile(): Flow<LocalProfile>
     fun updateName(name: String)
     fun updatePhoto(path: String)
+    fun setPhotoSource(source: String)
+    fun updateGooglePhotoUrl(url: String?)
     fun removePhoto()
     suspend fun loadPreview(sourceUri: Uri): Any?
     suspend fun cropAndSavePhoto(

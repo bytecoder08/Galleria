@@ -132,9 +132,10 @@ fun AppLockScreen(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.resetFailedAttempts()
             onSuccess()
         } else {
-            message = "Device credential authentication failed."
+            message = "Device credential authentication cancelled or failed."
         }
     }
 
@@ -149,21 +150,26 @@ fun AppLockScreen(
             BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
         )
         if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-            message = "No biometric hardware or fingerprints enrolled."
+            message = "No biometric hardware or fingerprints enrolled. Switch to In-App PIN or Device Security."
             return
         }
 
+        message = null
         val executor = ContextCompat.getMainExecutor(act)
         val biometricPrompt = BiometricPrompt(
             act,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    viewModel.resetFailedAttempts()
                     onSuccess()
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
                         message = errString.toString()
                     }
                 }
@@ -177,6 +183,9 @@ fun AppLockScreen(
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Vault Biometric Unlock")
             .setSubtitle("Touch sensor or scan face to open Vault")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            )
             .setNegativeButtonText("Cancel")
             .build()
 
@@ -184,19 +193,59 @@ fun AppLockScreen(
     }
 
     fun launchDeviceLockAuth() {
+        val act = fragmentActivity
         val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        if (keyguardManager != null && keyguardManager.isKeyguardSecure) {
-            val intent = keyguardManager.createConfirmDeviceCredentialIntent(
-                "Vault Security",
-                "Authenticate with your system PIN, pattern or password",
-            )
-            if (intent != null) {
-                deviceLockLauncher.launch(intent)
-            } else {
-                message = "Device credential prompt is unavailable."
+        if (keyguardManager == null || !keyguardManager.isKeyguardSecure) {
+            message = "No screen lock PIN, pattern, or password is set on this device."
+            return
+        }
+        message = null
+        if (act != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val biometricManager = BiometricManager.from(context)
+            val canUseDeviceCred = biometricManager.canAuthenticate(
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+            if (canUseDeviceCred) {
+                val prompt = BiometricPrompt(
+                    act,
+                    ContextCompat.getMainExecutor(act),
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            viewModel.resetFailedAttempts()
+                            onSuccess()
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                                errorCode != BiometricPrompt.ERROR_CANCELED
+                            ) {
+                                message = errString.toString()
+                            }
+                        }
+
+                        override fun onAuthenticationFailed() {
+                            message = "Device credential verification failed. Try again."
+                        }
+                    },
+                )
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Vault Device Security")
+                    .setSubtitle("Confirm with your device PIN, pattern, or password")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    .build()
+                prompt.authenticate(info)
+                return
             }
+        }
+        @Suppress("DEPRECATION")
+        val intent = keyguardManager.createConfirmDeviceCredentialIntent(
+            "Vault Security",
+            "Authenticate with your system PIN, pattern or password",
+        )
+        if (intent != null) {
+            deviceLockLauncher.launch(intent)
         } else {
-            message = "No screen lock PIN or pattern set on device."
+            message = "Device credential prompt is unavailable."
         }
     }
 
@@ -209,6 +258,7 @@ fun AppLockScreen(
 
     LaunchedEffect(verifying, activeAuthMode) {
         if (verifying) {
+            delay(200L)
             when (activeAuthMode) {
                 "Biometric" -> launchBiometricAuth()
                 "Device Security" -> launchDeviceLockAuth()
@@ -383,6 +433,14 @@ fun AppLockScreen(
                 ) {
                     Text("Unlock with Biometrics")
                 }
+                message?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
             } else if (verifying && activeAuthMode == "Device Security") {
                 Surface(
                     shape = CircleShape,
@@ -410,6 +468,14 @@ fun AppLockScreen(
                     modifier = Modifier.padding(top = 24.dp),
                 ) {
                     Text("Unlock with Device Lock")
+                }
+                message?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                 }
             } else {
                 Surface(

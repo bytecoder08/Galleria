@@ -11,5 +11,6 @@ class MediaCollectionMapper {
         itemCount = record.itemCount,
         thumbnailUri = record.thumbnailUri,
         path = record.path,
+        thumbnailIsVideo = record.thumbnailIsVideo,
     )
 }

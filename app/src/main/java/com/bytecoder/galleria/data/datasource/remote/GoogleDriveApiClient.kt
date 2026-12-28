@@ -230,30 +230,53 @@ class GoogleDriveApiClient {
         outputStream: OutputStream,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
-        val endpoint = "$DRIVE_API_BASE/files/$driveFileId?alt=media"
-        val conn = openHttps(endpoint, "GET", accessToken).apply {
-            readTimeout = UPLOAD_READ_TIMEOUT_MS
-        }
+        var endpoint = "$DRIVE_API_BASE/files/$driveFileId?alt=media"
+        var redirectCount = 0
+        var conn: HttpsURLConnection? = null
         try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw mapHttpError(code, readErrorStream(conn))
-            }
-            val total = conn.contentLengthLong.takeIf { it > 0L } ?: expectedBytes
-            var downloaded = 0L
-            val buffer = ByteArray(STREAM_BUFFER_BYTES)
-            conn.inputStream.use { input: InputStream ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    outputStream.write(buffer, 0, read)
-                    downloaded += read
-                    onProgress(downloaded, total)
+            while (true) {
+                conn = openHttps(endpoint, "GET", accessToken).apply {
+                    instanceFollowRedirects = true
+                    readTimeout = UPLOAD_READ_TIMEOUT_MS
                 }
-                outputStream.flush()
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    conn = null
+                    if (location.isNullOrBlank() || !location.startsWith("https://") || redirectCount >= 3) {
+                        throw DriveApiException.Server(code, "Google Drive returned an invalid redirect.")
+                    }
+                    endpoint = location
+                    redirectCount++
+                    continue
+                }
+                if (code == 404 || code == 410) {
+                    throw DriveApiException.SessionExpired("File not found on Google Drive (it may be in Trash or deleted).")
+                }
+                if (code !in 200..299) {
+                    throw mapHttpError(code, readErrorStream(conn))
+                }
+                val total = conn.contentLengthLong.takeIf { it > 0L } ?: expectedBytes
+                var downloaded = 0L
+                val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                conn.inputStream.use { input: InputStream ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        outputStream.write(buffer, 0, read)
+                        downloaded += read
+                        onProgress(downloaded, total)
+                    }
+                    outputStream.flush()
+                }
+                if (downloaded == 0L && expectedBytes > 0L) {
+                    throw DriveApiException.Network("Downloaded file was empty. Please try restoring again.")
+                }
+                break
             }
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 

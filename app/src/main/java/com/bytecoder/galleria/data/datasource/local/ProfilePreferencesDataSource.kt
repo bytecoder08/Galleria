@@ -32,8 +32,38 @@ class ProfilePreferencesDataSource(
 
     fun updatePhoto(path: String) {
         val revision = System.currentTimeMillis()
-        preferences.edit().putString(KEY_PHOTO, path).putLong(KEY_PHOTO_REVISION, revision).apply()
-        _profile.value = _profile.value.copy(photoPath = path, photoRevision = revision)
+        preferences.edit()
+            .putString(KEY_PHOTO, path)
+            .putString(KEY_PHOTO_SOURCE, LocalProfile.PHOTO_SOURCE_LOCAL)
+            .putLong(KEY_PHOTO_REVISION, revision)
+            .apply()
+        _profile.value = _profile.value.copy(
+            photoPath = path,
+            photoSource = LocalProfile.PHOTO_SOURCE_LOCAL,
+            photoRevision = revision,
+        )
+    }
+
+    fun setPhotoSource(source: String) {
+        val normalized = if (source == LocalProfile.PHOTO_SOURCE_GOOGLE) {
+            LocalProfile.PHOTO_SOURCE_GOOGLE
+        } else {
+            LocalProfile.PHOTO_SOURCE_LOCAL
+        }
+        val revision = System.currentTimeMillis()
+        preferences.edit()
+            .putString(KEY_PHOTO_SOURCE, normalized)
+            .putLong(KEY_PHOTO_REVISION, revision)
+            .apply()
+        _profile.value = _profile.value.copy(photoSource = normalized, photoRevision = revision)
+    }
+
+    fun updateGooglePhotoUrl(url: String?) {
+        val clean = url?.takeIf { it.startsWith("https://") }
+        val edit = preferences.edit()
+        if (clean != null) edit.putString(KEY_GOOGLE_PHOTO_URL, clean) else edit.remove(KEY_GOOGLE_PHOTO_URL)
+        edit.apply()
+        _profile.value = _profile.value.copy(googlePhotoUrl = clean)
     }
 
     fun removePhoto() {
@@ -41,8 +71,16 @@ class ProfilePreferencesDataSource(
             runCatching { File(path).delete() }
         }
         val revision = System.currentTimeMillis()
-        preferences.edit().remove(KEY_PHOTO).putLong(KEY_PHOTO_REVISION, revision).apply()
-        _profile.value = _profile.value.copy(photoPath = null, photoRevision = revision)
+        preferences.edit()
+            .remove(KEY_PHOTO)
+            .putString(KEY_PHOTO_SOURCE, LocalProfile.PHOTO_SOURCE_LOCAL)
+            .putLong(KEY_PHOTO_REVISION, revision)
+            .apply()
+        _profile.value = _profile.value.copy(
+            photoPath = null,
+            photoSource = LocalProfile.PHOTO_SOURCE_LOCAL,
+            photoRevision = revision,
+        )
     }
 
     suspend fun loadPreview(sourceUri: Uri): Bitmap? = withContext(Dispatchers.IO) {
@@ -89,11 +127,16 @@ class ProfilePreferencesDataSource(
         name = preferences.getString(KEY_NAME, "Guest profile") ?: "Guest profile",
         photoPath = preferences.getString(KEY_PHOTO, null),
         photoRevision = preferences.getLong(KEY_PHOTO_REVISION, 0L),
+        photoSource = preferences.getString(KEY_PHOTO_SOURCE, LocalProfile.PHOTO_SOURCE_LOCAL)
+            ?: LocalProfile.PHOTO_SOURCE_LOCAL,
+        googlePhotoUrl = preferences.getString(KEY_GOOGLE_PHOTO_URL, null),
     )
 
     private companion object {
         const val KEY_NAME = "name"
         const val KEY_PHOTO = "photo_path"
         const val KEY_PHOTO_REVISION = "photo_revision"
+        const val KEY_PHOTO_SOURCE = "photo_source"
+        const val KEY_GOOGLE_PHOTO_URL = "google_photo_url"
     }
 }

@@ -28,6 +28,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.RemoveCircleOutline
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -89,15 +94,23 @@ import kotlin.math.min
 @androidx.compose.material3.ExperimentalMaterial3Api
 @Composable
 fun ProfileScreen(title: String = "Profile", onBack: () -> Unit, onAction: (String) -> Unit = {}, appContainer: AppContainer) {
-    val profileViewModel: ProfileViewModel = viewModel(factory = ProfileViewModelFactory(appContainer.profileRepository, appContainer.getStorageSummaryUseCase))
+    val profileViewModel: ProfileViewModel = viewModel(
+        factory = ProfileViewModelFactory(
+            repository = appContainer.profileRepository,
+            getStorageSummary = appContainer.getStorageSummaryUseCase,
+            cloudAuthRepository = appContainer.cloudAuthRepository,
+        ),
+    )
     val profile by profileViewModel.profile.collectAsStateWithLifecycle()
+    val account by profileViewModel.account.collectAsStateWithLifecycle()
     val profileName = profile.name
-    val profileImagePath = profile.photoPath
+    val profileImageModel = profile.activePhotoModel
     val photoRevision = profile.photoRevision
     val previewBitmap by profileViewModel.preview.collectAsStateWithLifecycle()
     var showNameEditor by rememberSaveable { mutableStateOf(false) }
     var showPhotoActions by rememberSaveable { mutableStateOf(false) }
     var showCropDialog by rememberSaveable { mutableStateOf(false) }
+    var showSignOutConfirm by rememberSaveable { mutableStateOf(false) }
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
     var editedName by rememberSaveable { mutableStateOf(profileName) }
     var feedback by remember { mutableStateOf<String?>(null) }
@@ -109,58 +122,197 @@ fun ProfileScreen(title: String = "Profile", onBack: () -> Unit, onAction: (Stri
             showCropDialog = true
         }
     }
-    val rows = listOf("Name" to profileName)
     val storage by profileViewModel.storage.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(contentAlignment = Alignment.Center) {
-                    AppProfileRing(profileImagePath, outerSize = 204.dp, ringWidth = 8.dp, photoRevision = photoRevision)
-                    Surface(onClick = { showPhotoActions = true }, modifier = Modifier.align(Alignment.BottomEnd).size(32.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-                        androidx.compose.material3.Icon(Icons.Default.Edit, "Edit profile photo", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.padding(8.dp))
-                    }
+        AppTopBar(title = title, onBack = onBack)
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                AppProfileRing(profileImageModel, outerSize = 180.dp, ringWidth = 7.dp, photoRevision = photoRevision)
+                Surface(
+                    onClick = { showPhotoActions = true },
+                    modifier = Modifier.align(Alignment.BottomEnd).size(36.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    androidx.compose.material3.Icon(
+                        Icons.Default.Edit,
+                        "Edit profile photo",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(8.dp),
+                    )
                 }
-                Text(profileName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
             }
+            Text(profileName, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp))
+            if (account.isConnected && account.email.isNotBlank()) {
+                Text(
+                    text = account.email,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            } else {
+                Text(
+                    text = "Local profile · No Google account connected",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
         feedback?.let {
             Text(
                 it,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
             )
         }
-        rows.forEach { (rowTitle, subtitle) ->
+        AppActionRow(
+            title = "Name",
+            subtitle = profileName,
+            modifier = Modifier.padding(horizontal = 20.dp),
+            onClick = {
+                editedName = profileName
+                showNameEditor = true
+            },
+        )
+        AppActionRow(
+            title = "E-Mail",
+            subtitle = if (account.isConnected && account.email.isNotBlank()) {
+                account.email
+            } else {
+                "Not signed in"
+            },
+            leadingContent = {
+                androidx.compose.material3.Icon(
+                    Icons.Default.Email,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            modifier = Modifier.padding(horizontal = 20.dp),
+            onClick = {},
+        )
+        if (account.isConnected) {
             AppActionRow(
-                rowTitle,
-                subtitle = subtitle,
-                modifier = Modifier.padding(horizontal = 20.dp),
-                onClick = {
-                if (rowTitle == "Name") {
-                    editedName = profileName
-                    showNameEditor = true
-                } else {
-                    feedback = "$rowTitle selected"
-                    onAction(rowTitle)
-                }
+                title = "Sign out",
+                subtitle = "Disconnect ${account.email.ifBlank { "Google account" }} (keeps all local media)",
+                leadingContent = {
+                    androidx.compose.material3.Icon(
+                        Icons.AutoMirrored.Filled.Logout,
+                        null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
                 },
+                modifier = Modifier.padding(horizontal = 20.dp),
+                onClick = { showSignOutConfirm = true },
+            )
+        } else {
+            AppActionRow(
+                title = "Connect Google account",
+                subtitle = "Manage Google Drive backup and account photo",
+                leadingContent = {
+                    androidx.compose.material3.Icon(
+                        Icons.Default.Cloud,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                modifier = Modifier.padding(horizontal = 20.dp),
+                onClick = { onAction("Cloud Backup") },
             )
         }
         Spacer(Modifier.weight(1f))
-        StorageUsageDisc(storage, Modifier.padding(bottom = 28.dp))
+        StorageUsageDisc(storage, Modifier.padding(bottom = 24.dp))
     }
 
     if (showPhotoActions) {
         ModalBottomSheet(onDismissRequest = { showPhotoActions = false }) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Text("Profile photo", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp))
-                AppActionRow("Change photo", "Choose and crop a square image", leadingContent = { androidx.compose.material3.Icon(Icons.Default.Image, null) }, onClick = { picker.launch("image/*") })
-                if (profileImagePath != null) AppActionRow("Remove photo", "Use the default GL profile", leadingContent = { androidx.compose.material3.Icon(Icons.Default.RemoveCircleOutline, null) }, onClick = {
-                    profileViewModel.removePhoto()
-                    feedback = "Profile photo removed"
-                    showPhotoActions = false
-                })
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Edit profile photo",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                AppActionRow(
+                    "Choose local photo",
+                    "Select and crop an image from device storage",
+                    leadingContent = { androidx.compose.material3.Icon(Icons.Default.Image, null) },
+                    onClick = { picker.launch("image/*") },
+                )
+                if (profile.photoPath != null) {
+                    AppActionRow(
+                        "Use saved local photo",
+                        "Switch back to your local profile picture",
+                        leadingContent = { androidx.compose.material3.Icon(Icons.Default.Image, null) },
+                        onClick = {
+                            profileViewModel.useLocalPhotoSource()
+                            feedback = "Switched to local profile photo"
+                            showPhotoActions = false
+                        },
+                    )
+                }
+                AppActionRow(
+                    "Use Google account photo",
+                    if (account.isConnected && !account.photoUrl.isNullOrBlank()) {
+                        "Use picture from ${account.email}"
+                    } else {
+                        "Connect a Google account with a profile photo first"
+                    },
+                    leadingContent = { androidx.compose.material3.Icon(Icons.Default.AccountCircle, null) },
+                    onClick = {
+                        val switched = profileViewModel.useGooglePhotoSource()
+                        feedback = if (switched) {
+                            "Switched to Google account photo"
+                        } else {
+                            "Google profile photo is unavailable. Connect your Google account in Cloud Backup."
+                        }
+                        showPhotoActions = false
+                    },
+                )
+                if (profile.photoPath != null || profile.photoSource == com.bytecoder.galleria.domain.model.LocalProfile.PHOTO_SOURCE_GOOGLE) {
+                    AppActionRow(
+                        "Remove local photo",
+                        "Use the default GL profile avatar",
+                        leadingContent = { androidx.compose.material3.Icon(Icons.Default.RemoveCircleOutline, null) },
+                        onClick = {
+                            profileViewModel.removePhoto()
+                            feedback = "Profile photo removed"
+                            showPhotoActions = false
+                        },
+                    )
+                }
             }
         }
+    }
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = { Text("Sign out of Google?") },
+            text = {
+                Text("This will disconnect your Google account and pause cloud backup operations. Your local photos, videos, albums, and existing Google Drive backups will NOT be deleted.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showSignOutConfirm = false
+                    profileViewModel.signOut {
+                        feedback = "Signed out of Google account"
+                    }
+                }) { Text("Sign out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
+            },
+        )
     }
     if (showCropDialog && pendingUri != null) {
         CropProfilePhotoDialog(

@@ -20,9 +20,15 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.resume
 
+private data class GoogleUserInfo(
+    val email: String = "",
+    val name: String = "",
+    val photoUrl: String? = null,
+)
+
 /**
  * Handles Google Drive OAuth 2.0 authorization via Google Play services AuthorizationClient.
- * Requests only the narrow drive.file scope so users retain full visibility and control.
+ * Requests only the narrow drive.file scope plus userinfo email/profile.
  * Never logs access tokens.
  */
 class GoogleAuthDataSource(
@@ -37,7 +43,13 @@ class GoogleAuthDataSource(
 
     private fun buildRequest(): AuthorizationRequest =
         AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE), Scope(EMAIL_SCOPE)))
+            .setRequestedScopes(
+                listOf(
+                    Scope(DRIVE_FILE_SCOPE),
+                    Scope(EMAIL_SCOPE),
+                    Scope(PROFILE_SCOPE),
+                ),
+            )
             .build()
 
     suspend fun requestAuthorization(): AuthResult = withContext(Dispatchers.IO) {
@@ -57,13 +69,9 @@ class GoogleAuthDataSource(
                             continuation.resume(AuthResult.Failed("Google did not return an access token."))
                         } else {
                             saveToken(token)
-                            val cachedEmail = credentialStore.getString(KEY_EMAIL).orEmpty()
-                            _account.value = BackupAccount(
-                                email = cachedEmail,
-                                isConnected = true,
-                                needsReauth = false,
-                            )
-                            continuation.resume(AuthResult.Authorized(cachedEmail))
+                            val cached = readAccount()
+                            _account.value = cached.copy(isConnected = true, needsReauth = false)
+                            continuation.resume(AuthResult.Authorized(cached.email))
                         }
                     }
                 }
@@ -87,24 +95,24 @@ class GoogleAuthDataSource(
             return@withContext AuthResult.Failed("No Drive access token was granted.")
         }
         saveToken(token)
-        val email = fetchAccountEmail(token).orEmpty().ifBlank {
-            credentialStore.getString(KEY_EMAIL).orEmpty()
-        }
-        if (email.isNotBlank()) {
-            credentialStore.putString(KEY_EMAIL, email)
-        }
+        val info = fetchUserInfo(token)
+        val email = info?.email.orEmpty().ifBlank { credentialStore.getString(KEY_EMAIL).orEmpty() }
+        val name = info?.name.orEmpty().ifBlank { credentialStore.getString(KEY_NAME).orEmpty() }
+        val photoUrl = info?.photoUrl?.takeIf { it.startsWith("https://") }
+            ?: credentialStore.getString(KEY_PHOTO_URL)
+        if (email.isNotBlank()) credentialStore.putString(KEY_EMAIL, email)
+        if (name.isNotBlank()) credentialStore.putString(KEY_NAME, name)
+        if (!photoUrl.isNullOrBlank()) credentialStore.putString(KEY_PHOTO_URL, photoUrl)
         _account.value = BackupAccount(
             email = email,
+            displayName = name,
+            photoUrl = photoUrl,
             isConnected = true,
             needsReauth = false,
         )
         AuthResult.Authorized(email)
     }
 
-    /**
-     * Fetches a fresh access token silently when connected, falling back to the cached
-     * encrypted token if still within its validity window.
-     */
     suspend fun getValidAccessToken(): String? = withContext(Dispatchers.IO) {
         if (!_account.value.isConnected) return@withContext null
 
@@ -114,7 +122,6 @@ class GoogleAuthDataSource(
             return@withContext cached
         }
 
-        // Try silent refresh via AuthorizationClient
         val silentResult = requestAuthorization()
         when (silentResult) {
             is AuthResult.Authorized -> credentialStore.getString(KEY_TOKEN)
@@ -128,13 +135,21 @@ class GoogleAuthDataSource(
 
     suspend fun resolveEmailIfMissing() {
         val current = _account.value
-        if (!current.isConnected || current.email.isNotBlank()) return
+        if (!current.isConnected) return
+        if (current.email.isNotBlank() && !current.photoUrl.isNullOrBlank()) return
         val token = getValidAccessToken() ?: return
-        val email = fetchAccountEmail(token) ?: return
-        if (email.isNotBlank()) {
-            credentialStore.putString(KEY_EMAIL, email)
-            _account.value = _account.value.copy(email = email)
-        }
+        val info = fetchUserInfo(token) ?: return
+        val email = info.email.ifBlank { current.email }
+        val name = info.name.ifBlank { current.displayName }
+        val photoUrl = info.photoUrl?.takeIf { it.startsWith("https://") } ?: current.photoUrl
+        if (email.isNotBlank()) credentialStore.putString(KEY_EMAIL, email)
+        if (name.isNotBlank()) credentialStore.putString(KEY_NAME, name)
+        if (!photoUrl.isNullOrBlank()) credentialStore.putString(KEY_PHOTO_URL, photoUrl)
+        _account.value = _account.value.copy(
+            email = email,
+            displayName = name,
+            photoUrl = photoUrl,
+        )
     }
 
     fun markNeedsReauth() {
@@ -145,18 +160,17 @@ class GoogleAuthDataSource(
 
     fun disconnect() {
         credentialStore.clear()
-        _account.value = BackupAccount(email = "", isConnected = false, needsReauth = false)
+        _account.value = BackupAccount()
     }
 
     private fun saveToken(token: String) {
         credentialStore.putString(KEY_TOKEN, token)
-        // Standard Google OAuth access tokens expire after ~3600 seconds.
         val expiry = System.currentTimeMillis() + 50L * 60L * 1000L
         credentialStore.putString(KEY_TOKEN_EXPIRY, expiry.toString())
         credentialStore.putString(KEY_CONNECTED, "true")
     }
 
-    private fun fetchAccountEmail(accessToken: String): String? = runCatching {
+    private fun fetchUserInfo(accessToken: String): GoogleUserInfo? = runCatching {
         val url = URL("https://www.googleapis.com/oauth2/v3/userinfo")
         val conn = (url.openConnection() as HttpsURLConnection).apply {
             requestMethod = "GET"
@@ -167,7 +181,12 @@ class GoogleAuthDataSource(
         try {
             if (conn.responseCode in 200..299) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                JSONObject(body).optString("email").takeIf { it.isNotBlank() }
+                val json = JSONObject(body)
+                GoogleUserInfo(
+                    email = json.optString("email"),
+                    name = json.optString("name"),
+                    photoUrl = json.optString("picture").takeIf { it.isNotBlank() },
+                )
             } else {
                 null
             }
@@ -179,9 +198,13 @@ class GoogleAuthDataSource(
     private fun readAccount(): BackupAccount {
         val connected = credentialStore.getString(KEY_CONNECTED) == "true"
         val email = credentialStore.getString(KEY_EMAIL).orEmpty()
+        val name = credentialStore.getString(KEY_NAME).orEmpty()
+        val photoUrl = credentialStore.getString(KEY_PHOTO_URL)?.takeIf { it.startsWith("https://") }
         val hasToken = !credentialStore.getString(KEY_TOKEN).isNullOrBlank()
         return BackupAccount(
             email = email,
+            displayName = name,
+            photoUrl = photoUrl,
             isConnected = connected,
             needsReauth = connected && !hasToken,
         )
@@ -190,7 +213,10 @@ class GoogleAuthDataSource(
     companion object {
         const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
         private const val EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
+        private const val PROFILE_SCOPE = "https://www.googleapis.com/auth/userinfo.profile"
         private const val KEY_EMAIL = "google_account_email"
+        private const val KEY_NAME = "google_account_name"
+        private const val KEY_PHOTO_URL = "google_account_photo_url"
         private const val KEY_TOKEN = "google_access_token"
         private const val KEY_TOKEN_EXPIRY = "google_access_token_expiry"
         private const val KEY_CONNECTED = "google_connected"

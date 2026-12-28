@@ -335,6 +335,64 @@ fun LibraryCollectionScreen(
                         }
                     }
                 }
+            } else if (title == "Favorites" || title == "Favourites") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = {
+                                val ids = selectedIds
+                                selectedIds = emptySet()
+                                scope.launch {
+                                    ids.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.FAVORITE, false) }
+                                    Toast.makeText(context, "Removed ${ids.size} item(s) from Favorites", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Remove from Favorites (${selectedIds.size})")
+                        }
+                        TextButton(onClick = { shareMultipleMediaWithSystemSheet(context, selectedMedia) }) {
+                            Text("Share")
+                        }
+                    }
+                }
+            } else if (title == "Archived") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = {
+                                val ids = selectedIds
+                                selectedIds = emptySet()
+                                scope.launch {
+                                    ids.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.ARCHIVED, false) }
+                                    Toast.makeText(context, "Unarchived ${ids.size} item(s)", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Unarchive (${selectedIds.size})")
+                        }
+                        TextButton(onClick = { shareMultipleMediaWithSystemSheet(context, selectedMedia) }) {
+                            Text("Share")
+                        }
+                    }
+                }
             } else {
                 AppSelectionActionBar(
                     onShare = { shareMultipleMediaWithSystemSheet(context, selectedMedia) },

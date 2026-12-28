@@ -60,6 +60,13 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -109,6 +116,7 @@ import com.bytecoder.galleria.core.di.AppContainer
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -225,51 +233,44 @@ fun ViewerRoute(
     }
     val sourceMedia = if (hasInSession) sessionItems else recentMedia
 
-    androidx.compose.animation.AnimatedContent(
-        targetState = currentMediaId,
-        transitionSpec = {
-            val initialIndex = sourceMedia.indexOfFirst { it.id == initialState }
-            val targetIndex = sourceMedia.indexOfFirst { it.id == targetState }
-            val isMovingForward = if (initialIndex >= 0 && targetIndex >= 0 && initialIndex != targetIndex) {
-                targetIndex > initialIndex
-            } else {
-                swipeDirection > 0
+    // Preload adjacent photos smoothly without loading the entire collection into memory.
+    LaunchedEffect(currentMediaId, sourceMedia.size) {
+        val index = sourceMedia.indexOfFirst { it.id == currentMediaId }
+        if (index >= 0) {
+            val loader = coil.Coil.imageLoader(context)
+            listOfNotNull(
+                sourceMedia.getOrNull(index - 1),
+                sourceMedia.getOrNull(index + 1),
+            ).filter { it.mimeType?.startsWith("video/") != true }.forEach { neighbor ->
+                loader.enqueue(
+                    coil.request.ImageRequest.Builder(context)
+                        .data(neighbor.uri)
+                        .build(),
+                )
             }
-            val spec = tween<androidx.compose.ui.unit.IntOffset>(
-                durationMillis = 250,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing,
-            )
-            val fadeSpec = tween<Float>(
-                durationMillis = 250,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing,
-            )
-            if (isMovingForward) {
-                (slideInHorizontally(animationSpec = spec) { it } + fadeIn(animationSpec = fadeSpec)) togetherWith
-                    (slideOutHorizontally(animationSpec = spec) { -it } + fadeOut(animationSpec = fadeSpec))
-            } else {
-                (slideInHorizontally(animationSpec = spec) { -it } + fadeIn(animationSpec = fadeSpec)) togetherWith
-                    (slideOutHorizontally(animationSpec = spec) { it } + fadeOut(animationSpec = fadeSpec))
-            }
-        },
-        label = "viewerMediaSwipe",
-    ) { targetMediaId ->
-        val itemIndex = sourceMedia.indexOfFirst { it.id == targetMediaId }
-        val itemViewModel: ViewerViewModel = viewModel(
-            key = "viewer-$targetMediaId",
-            factory = ViewerViewModelFactory(targetMediaId, appContainer),
-        )
-        val itemUiState by itemViewModel.uiState.collectAsStateWithLifecycle()
-        val item = sourceMedia.firstOrNull { it.id == targetMediaId } ?: itemUiState.item
-        ViewerScreen(
-            uiState = itemUiState,
-            onEvent = itemViewModel::onEvent,
-            onBack = onBack,
-            onDetails = { onDetails(targetMediaId) },
-            onShare = { item?.let { shareMediaWithSystemSheet(context, it) } },
-            onEdit = { onEdit(targetMediaId) },
-            onUseAs = { onUseAs(targetMediaId) },
-            onAddTo = { onAddTo(targetMediaId) },
-            onCopy = {
+        }
+    }
+
+    // Keep ViewerScreen persistent (background, top bar, bottom bar, overflow menu never recreate);
+    // only the media content inside ViewerScreen animates on swipe.
+    val targetMediaId = currentMediaId
+    val itemIndex = sourceMedia.indexOfFirst { it.id == targetMediaId }
+    val itemViewModel: ViewerViewModel = viewModel(
+        key = "viewer-$targetMediaId",
+        factory = ViewerViewModelFactory(targetMediaId, appContainer),
+    )
+    val itemUiState by itemViewModel.uiState.collectAsStateWithLifecycle()
+    val item = sourceMedia.firstOrNull { it.id == targetMediaId } ?: itemUiState.item
+    ViewerScreen(
+        uiState = itemUiState,
+        onEvent = itemViewModel::onEvent,
+        onBack = onBack,
+        onDetails = { onDetails(targetMediaId) },
+        onShare = { item?.let { shareMediaWithSystemSheet(context, it) } },
+        onEdit = { onEdit(targetMediaId) },
+        onUseAs = { onUseAs(targetMediaId) },
+        onAddTo = { onAddTo(targetMediaId) },
+        onCopy = {
                 item?.let {
                     appContainer.mediaClipboard.copy(it.uri)
                     Toast.makeText(context, "Copied! Use overflow menu → Paste to choose a folder.", Toast.LENGTH_SHORT).show()
@@ -319,30 +320,76 @@ fun ViewerRoute(
             },
             onArchive = {
                 scope.launch {
-                    appContainer.setMediaStateUseCase(targetMediaId, MediaState.ARCHIVED, true)
-                    Toast.makeText(context, "Moved to Archive", Toast.LENGTH_SHORT).show()
-                    onBack()
+                    val archivedList = appContainer.getMediaStateCollectionUseCase(MediaState.ARCHIVED)
+                        .firstOrNull().orEmpty()
+                    val currentlyArchived = archivedList.any { it.id == targetMediaId }
+                    appContainer.setMediaStateUseCase(targetMediaId, MediaState.ARCHIVED, !currentlyArchived)
+                    Toast.makeText(
+                        context,
+                        if (currentlyArchived) "Unarchived" else "Moved to Archive",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    if (!currentlyArchived) onBack()
                 }
             },
             onMoveToBin = {
                 scope.launch {
-                    appContainer.setMediaStateUseCase(targetMediaId, MediaState.RECYCLE_BIN, true)
-                    Toast.makeText(context, "Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
-                    onBack()
+                    val binList = appContainer.getMediaStateCollectionUseCase(MediaState.RECYCLE_BIN)
+                        .firstOrNull().orEmpty()
+                    val inBin = binList.any { it.id == targetMediaId }
+                    appContainer.setMediaStateUseCase(targetMediaId, MediaState.RECYCLE_BIN, !inBin)
+                    Toast.makeText(
+                        context,
+                        if (inBin) "Restored from Recycle Bin" else "Moved to Recycle Bin",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    if (!inBin) onBack()
                 }
             },
-            currentItem = item,
-            positionLabel = if (itemIndex >= 0) "${itemIndex + 1} of ${sourceMedia.size}" else null,
-            onPrevious = if (itemIndex > 0) ({
-                swipeDirection = -1
-                currentMediaId = sourceMedia[itemIndex - 1].id
-            }) else null,
-            onNext = if (itemIndex >= 0 && itemIndex < sourceMedia.lastIndex) ({
-                swipeDirection = 1
-                currentMediaId = sourceMedia[itemIndex + 1].id
-            }) else null,
-        )
-    }
+            onToggleVault = {
+                scope.launch {
+                    val vaultIds = appContainer.observeVaultMediaUseCase().firstOrNull().orEmpty()
+                    val inVault = targetMediaId in vaultIds
+                    if (inVault) {
+                        appContainer.removeMediaFromVaultUseCase(targetMediaId)
+                        Toast.makeText(context, "Removed from Vault", Toast.LENGTH_SHORT).show()
+                    } else {
+                        appContainer.addMediaToVaultUseCase(targetMediaId)
+                        Toast.makeText(context, "Moved to Vault", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    }
+                }
+            },
+            isArchived = appContainer.getMediaStateCollectionUseCase(MediaState.ARCHIVED)
+                .collectAsStateWithLifecycle(initialValue = emptyList()).value.any { it.id == targetMediaId },
+            isInRecycleBin = appContainer.getMediaStateCollectionUseCase(MediaState.RECYCLE_BIN)
+                .collectAsStateWithLifecycle(initialValue = emptyList()).value.any { it.id == targetMediaId },
+            isInVault = targetMediaId in appContainer.observeVaultMediaUseCase()
+                .collectAsStateWithLifecycle(initialValue = emptySet()).value,
+            smartAlbumCategories = appContainer.smartAlbumRepository.observeCategoriesForMedia(targetMediaId)
+                .collectAsStateWithLifecycle(initialValue = emptyList()).value,
+            onRemoveFromSmartAlbum = { category ->
+                scope.launch {
+                    appContainer.smartAlbumRepository.removeFromCategory(targetMediaId, category)
+                    Toast.makeText(
+                        context,
+                        "Removed from ${category.displayName} (original kept)",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        currentItem = item,
+        positionLabel = if (itemIndex >= 0) "${itemIndex + 1} of ${sourceMedia.size}" else null,
+        swipeDirection = swipeDirection,
+        onPrevious = if (itemIndex > 0) ({
+            swipeDirection = -1
+            currentMediaId = sourceMedia[itemIndex - 1].id
+        }) else null,
+        onNext = if (itemIndex >= 0 && itemIndex < sourceMedia.lastIndex) ({
+            swipeDirection = 1
+            currentMediaId = sourceMedia[itemIndex + 1].id
+        }) else null,
+    )
 
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
         pendingDeleteItem?.let { item ->
@@ -495,6 +542,13 @@ fun ViewerScreen(
     onPaste: () -> Unit = {},
     onPermanentDelete: () -> Unit = {},
     onBackUpToDrive: (() -> Unit)? = null,
+    onToggleVault: (() -> Unit)? = null,
+    isArchived: Boolean = false,
+    isInRecycleBin: Boolean = false,
+    isInVault: Boolean = false,
+    smartAlbumCategories: List<com.bytecoder.galleria.domain.model.SmartAlbumCategory> = emptyList(),
+    onRemoveFromSmartAlbum: ((com.bytecoder.galleria.domain.model.SmartAlbumCategory) -> Unit)? = null,
+    swipeDirection: Int = 1,
     onArchive: (() -> Unit)? = null,
     onMoveToBin: (() -> Unit)? = null,
     currentItem: MediaItem? = null,
@@ -531,7 +585,6 @@ fun ViewerScreen(
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
 
     LaunchedEffect(activeItem?.id) {
-        chromeVisible = true
         imageScale = 1f
         imageOffsetX = 0f
         imageOffsetY = 0f
@@ -583,64 +636,86 @@ fun ViewerScreen(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        // Fullscreen media
+        // Media-only swipe transition: background, top bar, bottom bar, and menus stay persistent.
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (activeItem != null) {
-                if (activeItem.mimeType?.startsWith("video/") == true) {
-                    VideoPreview(
-                        activeItem.uri,
-                        Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) { detectTapGestures(onTap = { chromeVisible = !chromeVisible }) },
-                        chromeVisible = chromeVisible,
-                        onPrevious = onPrevious,
-                        onNext = onNext,
-                        onBack = onBack,
-                        onDetails = onDetails,
+            androidx.compose.animation.AnimatedContent(
+                targetState = activeItem,
+                transitionSpec = {
+                    val spec = tween<androidx.compose.ui.unit.IntOffset>(
+                        durationMillis = 220,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing,
                     )
-                } else {
-                    AsyncImage(
-                        model = activeItem.uri,
-                        contentDescription = activeItem.displayName,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = imageScale
-                                scaleY = imageScale
-                                translationX = imageOffsetX
-                                translationY = imageOffsetY
-                            }
-                            .transformable(transformState)
-                            .pointerInput(imageScale) {
-                                if (imageScale > 1.05f) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        val maxOffsetX = ((imageScale - 1f) * screenWidthPx / 2f).coerceAtLeast(0f)
-                                        val maxOffsetY = ((imageScale - 1f) * screenHeightPx / 2f).coerceAtLeast(0f)
-                                        imageOffsetX = (imageOffsetX + dragAmount.x * 1.5f).coerceIn(-maxOffsetX, maxOffsetX)
-                                        imageOffsetY = (imageOffsetY + dragAmount.y * 1.5f).coerceIn(-maxOffsetY, maxOffsetY)
+                    val fadeSpec = tween<Float>(
+                        durationMillis = 200,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                    )
+                    if (swipeDirection >= 0) {
+                        (slideInHorizontally(animationSpec = spec) { it } + fadeIn(animationSpec = fadeSpec)) togetherWith
+                            (slideOutHorizontally(animationSpec = spec) { -it } + fadeOut(animationSpec = fadeSpec))
+                    } else {
+                        (slideInHorizontally(animationSpec = spec) { -it } + fadeIn(animationSpec = fadeSpec)) togetherWith
+                            (slideOutHorizontally(animationSpec = spec) { it } + fadeOut(animationSpec = fadeSpec))
+                    }
+                },
+                label = "viewerMediaContentOnly",
+            ) { displayedItem ->
+                if (displayedItem != null) {
+                    if (displayedItem.mimeType?.startsWith("video/") == true) {
+                        VideoPreview(
+                            displayedItem.uri,
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) { detectTapGestures(onTap = { chromeVisible = !chromeVisible }) },
+                            chromeVisible = chromeVisible,
+                            onPrevious = onPrevious,
+                            onNext = onNext,
+                            onBack = onBack,
+                            onDetails = onDetails,
+                        )
+                    } else {
+                        AsyncImage(
+                            model = displayedItem.uri,
+                            contentDescription = displayedItem.displayName,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = imageScale
+                                    scaleY = imageScale
+                                    translationX = imageOffsetX
+                                    translationY = imageOffsetY
+                                }
+                                .transformable(transformState)
+                                .pointerInput(imageScale) {
+                                    if (imageScale > 1.05f) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val maxOffsetX = ((imageScale - 1f) * screenWidthPx / 2f).coerceAtLeast(0f)
+                                            val maxOffsetY = ((imageScale - 1f) * screenHeightPx / 2f).coerceAtLeast(0f)
+                                            imageOffsetX = (imageOffsetX + dragAmount.x * 1.5f).coerceIn(-maxOffsetX, maxOffsetX)
+                                            imageOffsetY = (imageOffsetY + dragAmount.y * 1.5f).coerceIn(-maxOffsetY, maxOffsetY)
+                                        }
                                     }
                                 }
-                            }
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onDoubleTap = {
-                                        imageScale = if (imageScale > 1f) 1f else 2.5f
-                                        imageOffsetX = 0f
-                                        imageOffsetY = 0f
-                                    },
-                                    onTap = { chromeVisible = !chromeVisible },
-                                )
-                            },
-                        contentScale = ContentScale.Fit,
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            imageScale = if (imageScale > 1f) 1f else 2.5f
+                                            imageOffsetX = 0f
+                                            imageOffsetY = 0f
+                                        },
+                                        onTap = { chromeVisible = !chromeVisible },
+                                    )
+                                },
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = if (uiState.isLoading) "Loading media…" else "Media unavailable",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
                     )
                 }
-            } else {
-                Text(
-                    text = if (uiState.isLoading) "Loading media…" else "Media unavailable",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                )
             }
         }
 
@@ -739,7 +814,31 @@ fun ViewerScreen(
                             }
                             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                             DropdownMenuItem(
-                                text = { Text("Archive", color = Color.White) },
+                                text = {
+                                    Text(
+                                        if (uiState.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                        color = Color.White,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onEvent(ViewerEvent.ToggleFavorite)
+                                    Toast.makeText(
+                                        context,
+                                        if (uiState.isFavorite) "Removed from Favorites" else "Added to Favorites",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (uiState.isFavorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite,
+                                        null,
+                                        tint = Color.White,
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isArchived) "Unarchive" else "Archive", color = Color.White) },
                                 onClick = {
                                     overflowExpanded = false
                                     if (onArchive != null) {
@@ -750,7 +849,46 @@ fun ViewerScreen(
                                         onBack()
                                     }
                                 },
-                                leadingIcon = { Icon(Icons.Default.Archive, null, tint = Color.White) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isArchived) Icons.Default.Unarchive else Icons.Default.Archive,
+                                        null,
+                                        tint = Color.White,
+                                    )
+                                },
+                            )
+                            onToggleVault?.let { callback ->
+                                DropdownMenuItem(
+                                    text = { Text(if (isInVault) "Remove from Vault" else "Move to Vault", color = Color.White) },
+                                    onClick = { overflowExpanded = false; callback() },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isInVault) Icons.Default.LockOpen else Icons.Default.Lock,
+                                            null,
+                                            tint = Color.White,
+                                        )
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (isInRecycleBin) "Restore from Recycle Bin" else "Move to Recycle Bin", color = Color.White) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    if (onMoveToBin != null) {
+                                        onMoveToBin()
+                                    } else {
+                                        onEvent(ViewerEvent.MoveToRecycleBin)
+                                        Toast.makeText(context, "Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                        onBack()
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isInRecycleBin) Icons.Default.RestoreFromTrash else Icons.Default.Delete,
+                                        null,
+                                        tint = Color.White,
+                                    )
+                                },
                             )
                             DropdownMenuItem(
                                 text = { Text("Use as", color = Color.White) },
@@ -763,6 +901,18 @@ fun ViewerScreen(
                                     onClick = { overflowExpanded = false; callback() },
                                     leadingIcon = { Icon(Icons.Default.CloudUpload, null, tint = Color.White) },
                                 )
+                            }
+                            if (smartAlbumCategories.isNotEmpty() && onRemoveFromSmartAlbum != null) {
+                                smartAlbumCategories.forEach { category ->
+                                    DropdownMenuItem(
+                                        text = { Text("Remove from ${category.displayName}", color = Color.White) },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            onRemoveFromSmartAlbum(category)
+                                        },
+                                        leadingIcon = { Icon(Icons.Default.RemoveCircleOutline, null, tint = Color.White) },
+                                    )
+                                }
                             }
                             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
                             DropdownMenuItem(

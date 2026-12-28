@@ -7,6 +7,18 @@ import com.bytecoder.galleria.domain.model.MediaItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
+enum class RestoreItemOutcome {
+    RESTORED,
+    SKIPPED_ALREADY_EXISTS,
+}
+
+data class RestoreBatchResult(
+    val restored: Int = 0,
+    val skipped: Int = 0,
+    val failed: Int = 0,
+    val firstError: String? = null,
+)
+
 interface CloudBackupRepository {
     val progress: StateFlow<BackupProgress>
     fun observeHistory(): Flow<List<BackupRecord>>
@@ -19,9 +31,17 @@ interface CloudBackupRepository {
     suspend fun pauseBackup()
     suspend fun resumeBackup()
     suspend fun retryFailed(): Int
-    suspend fun restoreRecord(record: BackupRecord, onProgress: (Long, Long) -> Unit = { _, _ -> }): Result<Unit>
-    suspend fun restoreAlbum(albumName: String, onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): Result<Int>
-    suspend fun restoreAll(onProgress: (Int, Int, String) -> Unit = { _, _, _ -> }): Result<Int>
+    suspend fun restoreRecord(
+        record: BackupRecord,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+    ): Result<RestoreItemOutcome>
+    suspend fun restoreAlbum(
+        albumName: String,
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
+    ): Result<RestoreBatchResult>
+    suspend fun restoreAll(
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
+    ): Result<RestoreBatchResult>
     suspend fun deleteCloudCopy(record: BackupRecord): Result<Unit>
     suspend fun deleteCloudAlbum(albumName: String): Result<Int>
     suspend fun removeRecordsFromList(localMediaIds: List<Long>): Int

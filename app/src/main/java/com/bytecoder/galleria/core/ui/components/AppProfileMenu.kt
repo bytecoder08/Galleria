@@ -150,9 +150,9 @@ fun AppProfileRing(
 fun AppProfileMenu(profile: LocalProfile, onItemSelected: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val profileName = profile.name
-    val profileImagePath = profile.photoPath
+    val profileImagePath = profile.activePhotoModel
     val photoRevision = profile.photoRevision
-    val items = listOf("Profile", "Cloud Backup", "Settings", "About")
+    val items = listOf("Profile", "Cloud Backup", "Settings")
     Box {
         IconButton(onClick = { expanded = true }) {
             androidx.compose.material3.Surface(
@@ -200,8 +200,7 @@ fun AppProfileMenu(profile: LocalProfile, onItemSelected: (String) -> Unit) {
                                     imageVector = when (item) {
                                         "Profile" -> Icons.Default.Person
                                         "Cloud Backup" -> Icons.Default.Cloud
-                                        "Settings" -> Icons.Default.Settings
-                                        else -> Icons.Default.Info
+                                        else -> Icons.Default.Settings
                                     },
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,

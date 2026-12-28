@@ -8,4 +8,5 @@ data class MediaCollectionRecord(
     val itemCount: Int,
     val thumbnailUri: Uri?,
     val path: String = "",
+    val thumbnailIsVideo: Boolean = false,
 )

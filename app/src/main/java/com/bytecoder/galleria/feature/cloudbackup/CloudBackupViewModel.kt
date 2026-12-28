@@ -214,8 +214,14 @@ class CloudBackupViewModel(
             _restoreState.value = RestoreStatusState(isRestoring = true, label = record.fileName, completed = 0, total = 1)
             val result = restoreRecord(record)
             _restoreState.value = RestoreStatusState()
-            result.onSuccess {
-                _messages.tryEmit("Restored ${record.fileName} to Galleria Restored/${record.albumName}")
+            result.onSuccess { outcome ->
+                val msg = when (outcome) {
+                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED ->
+                        "Restored ${record.fileName} to Galleria Restored/${record.albumName}"
+                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS ->
+                        "${record.fileName} is already on your device (skipped duplicate)."
+                }
+                _messages.tryEmit(msg)
             }.onFailure { e ->
                 _messages.tryEmit(e.localizedMessage ?: "Failed to restore ${record.fileName}")
             }
@@ -229,8 +235,8 @@ class CloudBackupViewModel(
                 _restoreState.value = RestoreStatusState(isRestoring = true, label = name, completed = done, total = total)
             }
             _restoreState.value = RestoreStatusState()
-            result.onSuccess { count ->
-                _messages.tryEmit("Restored $count item(s) from $albumName")
+            result.onSuccess { batch ->
+                _messages.tryEmit(formatRestoreBatchMessage(batch, "from $albumName"))
             }.onFailure { e ->
                 _messages.tryEmit(e.localizedMessage ?: "Failed to restore album $albumName")
             }
@@ -244,11 +250,27 @@ class CloudBackupViewModel(
                 _restoreState.value = RestoreStatusState(isRestoring = true, label = name, completed = done, total = total)
             }
             _restoreState.value = RestoreStatusState()
-            result.onSuccess { count ->
-                _messages.tryEmit("Restored $count item(s) to Galleria Restored")
+            result.onSuccess { batch ->
+                _messages.tryEmit(formatRestoreBatchMessage(batch, "to Galleria Restored"))
             }.onFailure { e ->
                 _messages.tryEmit(e.localizedMessage ?: "Restore failed")
             }
+        }
+    }
+
+    private fun formatRestoreBatchMessage(
+        batch: com.bytecoder.galleria.domain.repository.RestoreBatchResult,
+        suffix: String,
+    ): String = buildString {
+        if (batch.restored == 0 && batch.failed == 0 && batch.skipped > 0) {
+            append("All ${batch.skipped} item(s) are already on your device.")
+            return@buildString
+        }
+        append("Restored ${batch.restored} item(s) $suffix")
+        if (batch.skipped > 0) append(" · ${batch.skipped} skipped")
+        if (batch.failed > 0) {
+            append(" · ${batch.failed} failed")
+            batch.firstError?.let { append(" ($it)") }
         }
     }
 
@@ -322,20 +344,30 @@ class CloudBackupViewModel(
         }
         viewModelScope.launch {
             var restored = 0
+            var skipped = 0
             var failed = 0
+            var firstError: String? = null
             _restoreState.value = RestoreStatusState(isRestoring = true, label = "Restoring...", completed = 0, total = cloudItems.size)
             cloudItems.forEachIndexed { index, record ->
                 _restoreState.value = RestoreStatusState(isRestoring = true, label = record.fileName, completed = index + 1, total = cloudItems.size)
                 val res = restoreRecord(record)
-                if (res.isSuccess) restored++ else failed++
+                res.onSuccess { outcome ->
+                    when (outcome) {
+                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED -> restored++
+                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS -> skipped++
+                    }
+                }.onFailure { e ->
+                    failed++
+                    if (firstError == null) firstError = "${record.fileName}: ${e.localizedMessage ?: "Failed"}"
+                }
             }
             _restoreState.value = RestoreStatusState()
-            val msg = if (failed == 0) {
-                "Restored $restored item(s) to Galleria Restored."
-            } else {
-                "Restored $restored item(s) ($failed failed)."
-            }
-            _messages.tryEmit(msg)
+            _messages.tryEmit(
+                formatRestoreBatchMessage(
+                    com.bytecoder.galleria.domain.repository.RestoreBatchResult(restored, skipped, failed, firstError),
+                    "to Galleria Restored",
+                ),
+            )
         }
     }
 

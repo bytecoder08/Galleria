@@ -53,6 +53,8 @@ import com.bytecoder.galleria.domain.model.MediaCollection
 import com.bytecoder.galleria.feature.albums.component.AlbumCategorySwitcher
 import com.bytecoder.galleria.feature.albums.component.AlbumFolderControls
 import com.bytecoder.galleria.feature.albums.component.AppAlbumCard
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 
 @Composable
 @androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +63,7 @@ fun AlbumsScreen(
     profile: LocalProfile,
     onCreateAlbum: () -> Unit,
     onOpenAlbum: (String) -> Unit,
+    onOpenSmartAlbum: (String) -> Unit = onOpenAlbum,
     onProfileItemSelected: (String) -> Unit,
     onSearch: () -> Unit = {},
 ) {
@@ -77,8 +80,9 @@ fun AlbumsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedAlbum by remember { mutableStateOf<MediaCollection?>(null) }
     var renameAlbum by remember { mutableStateOf<MediaCollection?>(null) }
+    var deleteConfirmAlbum by remember { mutableStateOf<MediaCollection?>(null) }
     var renameText by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("Device Albums") }
+    var category by rememberSaveable { mutableStateOf("Device Albums") }
     var albumSort by rememberSaveable { mutableStateOf(viewModel.initialSort()) }
     var showSortSheet by rememberSaveable { mutableStateOf(false) }
 
@@ -88,20 +92,33 @@ fun AlbumsScreen(
     }
 
     val categories = remember { listOf("My Albums", "Device Albums", "Smart Albums") }
+    val smartAlbums by appContainer.smartAlbumRepository.observeSmartAlbums()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val isSmartScanning by appContainer.smartAlbumRepository.isScanning.collectAsStateWithLifecycle()
+    var autoSmartScanAttempted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(category, smartAlbums.size) {
+        if (category == "Smart Albums" && smartAlbums.isEmpty() && !autoSmartScanAttempted && !isSmartScanning) {
+            autoSmartScanAttempted = true
+            appContainer.smartAlbumRepository.scanNewAndChangedMedia(
+                maxItemsPerRun = 200,
+                retryUnrecognized = true,
+            )
+        }
+    }
     val smartPlaceholderAlbums = remember {
         listOf(
-            MediaCollection("ai:memories", "Memories", "Revisit special moments", 0, null),
-            MediaCollection("ai:people", "People", "Browse memories by person", 0, null),
-            MediaCollection("ai:places", "Places", "Browse memories by location", 0, null),
+            MediaCollection("ai:people", "People", "Tap to scan with AI", 0, null),
+            MediaCollection("ai:pets", "Pets", "Tap to scan with AI", 0, null),
+            MediaCollection("ai:nature", "Nature", "Tap to scan with AI", 0, null),
+            MediaCollection("ai:food", "Food", "Tap to scan with AI", 0, null),
+            MediaCollection("ai:documents", "Documents", "Tap to scan with AI", 0, null),
+            MediaCollection("ai:screenshots", "Screenshots", "Tap to scan with AI", 0, null),
         )
     }
-    val visibleAlbums = remember(state.albums, category, albumSort, smartPlaceholderAlbums) {
+    val visibleAlbums = remember(state.albums, smartAlbums, category, albumSort, smartPlaceholderAlbums) {
         when (category) {
             "My Albums" -> state.albums.filter { it.id.startsWith("custom:") }
-            "Smart Albums" -> {
-                val loadedSmart = state.albums.filter { it.id.startsWith("ai:") }
-                if (loadedSmart.isNotEmpty()) loadedSmart else smartPlaceholderAlbums
-            }
+            "Smart Albums" -> if (smartAlbums.isNotEmpty()) smartAlbums else smartPlaceholderAlbums
             else -> state.albums.filter { !it.id.startsWith("custom:") && !it.id.startsWith("ai:") }
         }.let { albums ->
             when (albumSort) {
@@ -123,7 +140,28 @@ fun AlbumsScreen(
             AlbumFolderControls(
                 onCreateAlbum = onCreateAlbum,
                 onSort = { showSortSheet = true },
+                showCreate = category == "My Albums",
+                showScan = category == "Smart Albums",
+                isScanning = isSmartScanning,
+                onScan = {
+                    scope.launch {
+                        val res = appContainer.smartAlbumRepository.scanNewAndChangedMedia(
+                            maxItemsPerRun = 200,
+                            retryUnrecognized = true,
+                        )
+                        val msg = buildString {
+                            append("Categorized ${res.categorized} of ${res.analyzed} analyzed")
+                            if (res.failed > 0) append(" (${res.failed} unreadable)")
+                        }
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
             )
+            if (category == "Smart Albums" && isSmartScanning) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                )
+            }
             Box(Modifier.fillMaxSize()) {
                 when {
                     state.isLoading -> AppLoadingState(message = "Loading your albums…")
@@ -169,16 +207,25 @@ fun AlbumsScreen(
                                 Box(Modifier.fillMaxWidth()) {
                                     AppAlbumCard(
                                         title = album.title,
-                                        subtitle = "${album.itemCount} files",
+                                        subtitle = if (album.id.startsWith("ai:") && album.itemCount == 0) "Scan with AI" else "${album.itemCount} files",
                                         model = album.thumbnailUri,
+                                        isVideo = album.thumbnailIsVideo,
                                         modifier = Modifier.fillMaxWidth(),
-                                        onClick = { onOpenAlbum(album.title) },
+                                        onClick = {
+                                            if (album.id.startsWith("ai:")) {
+                                                onOpenSmartAlbum(album.title)
+                                            } else {
+                                                onOpenAlbum(album.title)
+                                            }
+                                        },
                                     )
-                                    IconButton(
-                                        onClick = { selectedAlbum = album },
-                                        modifier = Modifier.align(Alignment.TopEnd),
-                                    ) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "Manage ${album.title}")
+                                    if (!album.id.startsWith("ai:")) {
+                                        IconButton(
+                                            onClick = { selectedAlbum = album },
+                                            modifier = Modifier.align(Alignment.TopEnd),
+                                        ) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "Manage ${album.title}")
+                                        }
                                     }
                                 }
                             }
@@ -224,13 +271,76 @@ fun AlbumsScreen(
                 ) { Text("Rename album") }
                 TextButton(
                     onClick = {
-                        viewModel.delete(album.title)
+                        deleteConfirmAlbum = album
                         selectedAlbum = null
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Delete album", color = MaterialTheme.colorScheme.error) }
             }
         }
+    }
+
+    deleteConfirmAlbum?.let { album ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmAlbum = null },
+            title = { Text("Delete \"${album.title}\"?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Choose whether to remove only the album or also move its exclusive media files to Galleria's Recycle Bin. Files shared with other albums are kept.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                viewModel.delete(album.title)
+                                deleteConfirmAlbum = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Delete album only") }
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                val title = album.title
+                                deleteConfirmAlbum = null
+                                scope.launch {
+                                    val targetItems = appContainer.getAlbumMediaUseCase(title).firstOrNull().orEmpty()
+                                    val otherCustomAlbums = state.albums
+                                        .filter { it.id.startsWith("custom:") && !it.title.equals(title, ignoreCase = true) }
+                                    val sharedIds = mutableSetOf<Long>()
+                                    for (other in otherCustomAlbums) {
+                                        appContainer.getAlbumMediaUseCase(other.title).firstOrNull().orEmpty()
+                                            .forEach { sharedIds.add(it.id) }
+                                    }
+                                    val exclusive = targetItems.filter { it.id !in sharedIds }
+                                    exclusive.forEach { item ->
+                                        appContainer.setMediaStateUseCase(
+                                            item.id,
+                                            com.bytecoder.galleria.domain.model.MediaState.RECYCLE_BIN,
+                                            true,
+                                        )
+                                    }
+                                    viewModel.delete(title)
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Deleted album. Moved ${exclusive.size} file(s) to Recycle Bin.",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "Delete album & move files to Bin",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { deleteConfirmAlbum = null }) { Text("Cancel") }
+            },
+        )
     }
 
     renameAlbum?.let { album ->

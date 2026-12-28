@@ -108,8 +108,11 @@ class CloudBackupRepositoryImpl(
 
             for (item in items) {
                 val isVideo = item.mimeType?.startsWith("video/") == true
+                val isScreenshot = item.displayName.contains("screenshot", ignoreCase = true) ||
+                    item.collectionName?.contains("screenshot", ignoreCase = true) == true
                 if (isVideo && !prefs.backupVideos) continue
-                if (!isVideo && !prefs.backupPhotos) continue
+                if (!isVideo && !isScreenshot && !prefs.backupPhotos) continue
+                if (isScreenshot && !prefs.backupScreenshots) continue
 
                 val existing = backupDao.getByLocalMediaId(item.id)
                 // Duplicate detection: skip if already backed up and file has not been modified.
@@ -196,8 +199,22 @@ class CloudBackupRepositoryImpl(
     }
 
     override suspend fun discoverAndQueueNewMedia(): Int = withContext(Dispatchers.IO) {
+        val prefs = preferencesRepository.current()
         val allMedia = mediaRepository.observeRecentMedia().first()
-        queueMediaItems(allMedia)
+        val filtered = when (prefs.autoBackupScope) {
+            com.bytecoder.galleria.domain.model.BackupPreferences.SCOPE_ALL_MEDIA -> allMedia
+            else -> {
+                if (prefs.selectedAlbums.isEmpty()) {
+                    emptyList()
+                } else {
+                    val allowedLower = prefs.selectedAlbums.map { it.lowercase() }.toSet()
+                    allMedia.filter { item ->
+                        item.collectionName?.lowercase() in allowedLower
+                    }
+                }
+            }
+        }
+        queueMediaItems(filtered)
     }
 
     override suspend fun pauseBackup() {
@@ -466,87 +483,174 @@ class CloudBackupRepositoryImpl(
     override suspend fun restoreRecord(
         record: BackupRecord,
         onProgress: (Long, Long) -> Unit,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<com.bytecoder.galleria.domain.repository.RestoreItemOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             val driveFileId = record.driveFileId
                 ?: throw IllegalStateException("This item does not have a Google Drive file ID.")
-            val token = authRepository.getValidAccessToken()
-                ?: throw DriveApiException.Unauthorized()
 
-            val collectionUri = if (record.isVideo) {
+            val safeIsVideo = record.isVideo || record.mimeType.startsWith("video/", ignoreCase = true)
+            val collectionUri = if (safeIsVideo) {
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             } else {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             }
-            val baseDir = if (record.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-            val safeAlbum = record.albumName.ifBlank { "Restored" }
+            val safeMime = when {
+                safeIsVideo && record.mimeType.startsWith("video/", ignoreCase = true) -> record.mimeType
+                !safeIsVideo && record.mimeType.startsWith("image/", ignoreCase = true) -> record.mimeType
+                safeIsVideo -> "video/mp4"
+                else -> "image/jpeg"
+            }
+            val safeFileName = record.fileName
+                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                .trim()
+                .ifBlank { if (safeIsVideo) "restored_video.mp4" else "restored_photo.jpg" }
+            val safeAlbum = record.albumName
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                .trim()
+                .ifBlank { "Restored" }
+            val baseDir = if (safeIsVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
             val relativePath = "$baseDir/Galleria Restored/$safeAlbum"
 
+            // Duplicate prevention: skip only if already present in Galleria Restored/<Album>/
+            // OR if the original local URI still exists with matching non-zero size.
+            if (isAlreadyRestoredLocally(collectionUri, relativePath, safeFileName, record)) {
+                onProgress(record.sizeBytes, record.sizeBytes)
+                return@runCatching com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS
+            }
+
+            val token = authRepository.getValidAccessToken()
+                ?: throw DriveApiException.Unauthorized()
+
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, record.fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, record.mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, safeMime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$relativePath/")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
-                if (record.lastModifiedSeconds > 0L) {
-                    put(MediaStore.MediaColumns.DATE_MODIFIED, record.lastModifiedSeconds)
-                }
             }
 
             val targetUri = contentResolver.insert(collectionUri, values)
-                ?: throw IOException("Could not create MediaStore entry for ${record.fileName}.")
+                ?: throw IOException("Could not create MediaStore entry for $safeFileName.")
 
             try {
-                contentResolver.openOutputStream(targetUri)?.use { output ->
+                var writtenBytes = 0L
+                contentResolver.openOutputStream(targetUri, "w")?.use { output ->
                     driveApiClient.downloadFile(
                         accessToken = token,
                         driveFileId = driveFileId,
                         expectedBytes = record.sizeBytes,
                         outputStream = output,
-                        onProgress = onProgress,
+                        onProgress = { done, total ->
+                            writtenBytes = done
+                            onProgress(done, total)
+                        },
                     )
-                } ?: throw IOException("Could not open output stream for ${record.fileName}.")
+                } ?: throw IOException("Could not open output stream for $safeFileName.")
+
+                if (writtenBytes == 0L && record.sizeBytes > 0L) {
+                    throw IOException("Downloaded 0 bytes for $safeFileName.")
+                }
 
                 val completedValues = ContentValues().apply {
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
                 contentResolver.update(targetUri, completedValues, null, null)
-                Unit
-            } catch (e: Exception) {
+                // Notify all relevant MediaStore observers so galleries & thumbnails refresh immediately.
+                runCatching {
+                    contentResolver.notifyChange(collectionUri, null)
+                    contentResolver.notifyChange(MediaStore.Files.getContentUri("external"), null)
+                }
+                com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED
+            } catch (e: Throwable) {
                 runCatching { contentResolver.delete(targetUri, null, null) }
                 throw e
             }
         }
     }
 
+    private fun isAlreadyRestoredLocally(
+        collectionUri: Uri,
+        relativePath: String,
+        safeFileName: String,
+        record: BackupRecord,
+    ): Boolean {
+        // 1. Check Galleria Restored/<Album>/ by exact DISPLAY_NAME + SIZE (non-zero match).
+        val restoredCopyExists = runCatching {
+            val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE)
+            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+            val args = arrayOf(safeFileName, "${relativePath.trimEnd('/')}/")
+            contentResolver.query(collectionUri, projection, selection, args, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val size = cursor.getLong(1)
+                    if (record.sizeBytes <= 0L && size > 0L) return@use true
+                    if (record.sizeBytes > 0L && size == record.sizeBytes) return@use true
+                }
+                false
+            } ?: false
+        }.getOrDefault(false)
+        if (restoredCopyExists) return true
+
+        // 2. Check original local URI only if it still exists and matches non-zero file size.
+        return runCatching {
+            if (record.sizeBytes <= 0L) return@runCatching false
+            val origUri = Uri.parse(record.localUri)
+            contentResolver.query(
+                origUri,
+                arrayOf(MediaStore.MediaColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                cursor.moveToFirst() && cursor.getLong(0) == record.sizeBytes
+            } ?: false
+        }.getOrDefault(false)
+    }
+
     override suspend fun restoreAlbum(
         albumName: String,
         onProgress: (Int, Int, String) -> Unit,
-    ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val items = backupDao.getCompletedByAlbum(albumName).map(mapper::toDomain)
-            var restored = 0
-            items.forEachIndexed { index, record ->
-                onProgress(index + 1, items.size, record.fileName)
-                restoreRecord(record).getOrThrow()
-                restored++
-            }
-            restored
-        }
+    ): Result<com.bytecoder.galleria.domain.repository.RestoreBatchResult> = withContext(Dispatchers.IO) {
+        val items = backupDao.getCompletedByAlbum(albumName).map(mapper::toDomain)
+        Result.success(restoreBatch(items, onProgress))
     }
 
     override suspend fun restoreAll(
         onProgress: (Int, Int, String) -> Unit,
-    ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val items = backupDao.getAllCompleted().map(mapper::toDomain)
-            var restored = 0
-            items.forEachIndexed { index, record ->
-                onProgress(index + 1, items.size, record.fileName)
-                restoreRecord(record).getOrThrow()
-                restored++
+    ): Result<com.bytecoder.galleria.domain.repository.RestoreBatchResult> = withContext(Dispatchers.IO) {
+        val items = backupDao.getAllCompleted().map(mapper::toDomain)
+        Result.success(restoreBatch(items, onProgress))
+    }
+
+    private suspend fun restoreBatch(
+        items: List<BackupRecord>,
+        onProgress: (Int, Int, String) -> Unit,
+    ): com.bytecoder.galleria.domain.repository.RestoreBatchResult {
+        var restored = 0
+        var skipped = 0
+        var failed = 0
+        var firstError: String? = null
+        items.forEachIndexed { index, record ->
+            onProgress(index + 1, items.size, record.fileName)
+            val result = restoreRecord(record)
+            result.onSuccess { outcome ->
+                when (outcome) {
+                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED -> restored++
+                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS -> skipped++
+                }
+            }.onFailure { error ->
+                failed++
+                if (firstError == null) {
+                    firstError = "${record.fileName}: ${error.localizedMessage ?: "Restore failed"}"
+                }
             }
-            restored
         }
+        return com.bytecoder.galleria.domain.repository.RestoreBatchResult(
+            restored = restored,
+            skipped = skipped,
+            failed = failed,
+            firstError = firstError,
+        )
     }
 
     override suspend fun deleteCloudCopy(record: BackupRecord): Result<Unit> =

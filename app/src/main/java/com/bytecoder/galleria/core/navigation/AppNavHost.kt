@@ -142,7 +142,7 @@ fun AppNavHost(appContainer: AppContainer) {
     var selectedDetailTitle by remember { mutableStateOf("") }
     var selectedMediaId by remember { mutableStateOf<Long?>(null) }
     var selectedMediaIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var permissionDenied by remember { mutableStateOf(false) }
+    var permissionDenied by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var selectedSearchType by remember { mutableStateOf("All") }
     var selectedSearchDateRange by remember { mutableStateOf("Any time") }
 
@@ -156,11 +156,13 @@ fun AppNavHost(appContainer: AppContainer) {
                         !MediaPermissionManager.hasMediaAccess(context) &&
                         currentRoute != SPLASH_ROUTE &&
                         currentRoute != ONBOARDING_ROUTE &&
-                        currentRoute != PERMISSION_ROUTE
+                        currentRoute != PERMISSION_ROUTE &&
+                        currentRoute != CLOUD_BACKUP_ROUTE &&
+                        currentRoute != BACKUP_HISTORY_ROUTE
                     ) {
                         runCatching {
                             navController.navigate(PERMISSION_ROUTE) {
-                                popUpTo(PERMISSION_ROUTE) { inclusive = true }
+                                launchSingleTop = true
                             }
                         }
                     }
@@ -174,9 +176,18 @@ fun AppNavHost(appContainer: AppContainer) {
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { permissions ->
-        val granted = permissions.values.any { it }
+        val granted = permissions.values.any { it } || MediaPermissionManager.hasMediaAccess(context)
         if (granted) {
             permissionDenied = false
+            // Notify all active MediaStore observers immediately so Recent loads without restarting.
+            runCatching {
+                context.contentResolver.notifyChange(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, null)
+                context.contentResolver.notifyChange(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null)
+                context.contentResolver.notifyChange(android.provider.MediaStore.Files.getContentUri("external"), null)
+            }
+            runCatching {
+                com.bytecoder.galleria.data.worker.SmartAlbumScanWorker.enqueueNow(context)
+            }
             navController.navigate(RECENT_ROUTE) {
                 popUpTo(SPLASH_ROUTE) { inclusive = true }
             }
@@ -293,24 +304,31 @@ fun AppNavHost(appContainer: AppContainer) {
                 SplashScreen(onContinue = {
                     val seen = appContainer.backupPreferencesRepository.current().onboardingSeen
                     val next = if (seen) PERMISSION_ROUTE else ONBOARDING_ROUTE
-                    navController.navigate(next) {
-                        popUpTo(SPLASH_ROUTE) { inclusive = true }
-                    }
+                    // Keep Splash on back stack so pressing Back during onboarding does not exit the app.
+                    navController.navigate(next)
                 })
             }
             composable(ONBOARDING_ROUTE) {
+                androidx.activity.compose.BackHandler(enabled = true) {
+                    if (navController.currentDestination?.route == ONBOARDING_ROUTE) {
+                        val returnedToSplash = navController.popBackStack(SPLASH_ROUTE, inclusive = false)
+                        if (!returnedToSplash) {
+                            navController.navigate(SPLASH_ROUTE) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
                 OnboardingScreen(
                     onExploreCloudBackup = {
                         appContainer.backupPreferencesRepository.update { it.copy(onboardingSeen = true) }
-                        navController.navigate(CLOUD_BACKUP_ROUTE) {
-                            popUpTo(ONBOARDING_ROUTE) { inclusive = true }
-                        }
+                        // Keep Onboarding on back stack so Back from Cloud Backup returns to Onboarding.
+                        navController.navigate(CLOUD_BACKUP_ROUTE)
                     },
                     onSkipCloudBackup = {
                         appContainer.backupPreferencesRepository.update { it.copy(onboardingSeen = true) }
-                        navController.navigate(PERMISSION_ROUTE) {
-                            popUpTo(ONBOARDING_ROUTE) { inclusive = true }
-                        }
+                        // Keep Onboarding on back stack so Back from PermissionScreen returns to Onboarding.
+                        navController.navigate(PERMISSION_ROUTE)
                     },
                 )
             }
@@ -333,7 +351,28 @@ fun AppNavHost(appContainer: AppContainer) {
                         !MediaPermissionManager.hasFullMediaAccess(context)
                 }
                 LaunchedEffect(hasAccess) {
-                    if (hasAccess) permissionDenied = false
+                    if (hasAccess) {
+                        permissionDenied = false
+                        runCatching {
+                            context.contentResolver.notifyChange(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, null)
+                            context.contentResolver.notifyChange(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null)
+                            context.contentResolver.notifyChange(android.provider.MediaStore.Files.getContentUri("external"), null)
+                        }
+                    }
+                }
+                val handlePermissionBack: () -> Unit = {
+                    if (navController.currentDestination?.route == PERMISSION_ROUTE) {
+                        val returnedToOnboarding = navController.popBackStack(ONBOARDING_ROUTE, inclusive = false)
+                        if (!returnedToOnboarding) {
+                            navController.navigate(ONBOARDING_ROUTE) {
+                                popUpTo(SPLASH_ROUTE) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
+                androidx.activity.compose.BackHandler(enabled = true) {
+                    handlePermissionBack()
                 }
                 PermissionScreen(
                     hasAccess = hasAccess,
@@ -342,7 +381,8 @@ fun AppNavHost(appContainer: AppContainer) {
                     onContinue = {
                         if (hasAccess) {
                             navController.navigate(RECENT_ROUTE) {
-                                popUpTo(PERMISSION_ROUTE) { inclusive = true }
+                                popUpTo(SPLASH_ROUTE) { inclusive = true }
+                                launchSingleTop = true
                             }
                         } else {
                             mediaPermissionLauncher.launch(MediaPermissionManager.requiredPermissions())
@@ -353,7 +393,7 @@ fun AppNavHost(appContainer: AppContainer) {
                             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
                         )
                     },
-                    onBack = { navController.popBackStack() },
+                    onBack = handlePermissionBack,
                 )
             }
             composable(RECENT_ROUTE) {
@@ -407,7 +447,7 @@ fun AppNavHost(appContainer: AppContainer) {
                     profile = profile,
                     onOpenLibrary = { title -> navController.navigate("library/${Uri.encode(title)}") },
                     onOpenVault = {
-                        if (appContainer.hasAppLockPin) {
+                        if (appContainer.appLockRepository.hasPrimaryAuthMode()) {
                             navController.navigate(APP_UNLOCK_ROUTE)
                         } else {
                             navController.navigate(APP_LOCK_ROUTE)
@@ -563,9 +603,30 @@ fun AppNavHost(appContainer: AppContainer) {
             }
             composable(WIDGET_SETTINGS_ROUTE) { WidgetSettingsScreen(onBack = { navController.popBackStack() }) }
             composable(CLOUD_BACKUP_ROUTE) {
+                val cameFromOnboarding = remember(navController.currentBackStackEntry) {
+                    val prev = navController.previousBackStackEntry?.destination?.route
+                    prev == ONBOARDING_ROUTE || prev == null
+                }
+                val handleCloudBackupBack: () -> Unit = {
+                    if (navController.currentDestination?.route == CLOUD_BACKUP_ROUTE) {
+                        if (cameFromOnboarding) {
+                            // Returning from Explore Cloud Backup during onboarding goes to PermissionScreen
+                            // instead of closing the app.
+                            navController.navigate(PERMISSION_ROUTE) {
+                                popUpTo(ONBOARDING_ROUTE) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        } else {
+                            navController.popBackStack()
+                        }
+                    }
+                }
+                androidx.activity.compose.BackHandler(enabled = cameFromOnboarding) {
+                    handleCloudBackupBack()
+                }
                 com.bytecoder.galleria.feature.cloudbackup.CloudBackupScreen(
                     appContainer = appContainer,
-                    onBack = { navController.popBackStack() },
+                    onBack = handleCloudBackupBack,
                     onOpenHistory = { navController.navigate(BACKUP_HISTORY_ROUTE) },
                 )
             }

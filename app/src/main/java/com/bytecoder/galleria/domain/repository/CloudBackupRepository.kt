@@ -42,6 +42,7 @@ interface CloudBackupRepository {
     suspend fun restoreAll(
         onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
     ): Result<RestoreBatchResult>
+    fun cancelRestore()
     suspend fun deleteCloudCopy(record: BackupRecord): Result<Unit>
     suspend fun deleteCloudAlbum(albumName: String): Result<Int>
     suspend fun removeRecordsFromList(localMediaIds: List<Long>): Int

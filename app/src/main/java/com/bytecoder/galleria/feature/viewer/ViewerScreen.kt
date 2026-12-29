@@ -583,6 +583,27 @@ fun ViewerScreen(
     val configuration = LocalConfiguration.current
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
+    val currentOnNext by androidx.compose.runtime.rememberUpdatedState(onNext)
+    val currentOnPrevious by androidx.compose.runtime.rememberUpdatedState(onPrevious)
+    val currentOnBack by androidx.compose.runtime.rememberUpdatedState(onBack)
+    val currentOnDetails by androidx.compose.runtime.rememberUpdatedState(onDetails)
+    var lastSwipeTimeMs by remember { mutableLongStateOf(0L) }
+
+    fun triggerSwipeNext() {
+        val now = System.currentTimeMillis()
+        if (now - lastSwipeTimeMs < 320L) return
+        val callback = currentOnNext ?: return
+        lastSwipeTimeMs = now
+        callback()
+    }
+
+    fun triggerSwipePrevious() {
+        val now = System.currentTimeMillis()
+        if (now - lastSwipeTimeMs < 320L) return
+        val callback = currentOnPrevious ?: return
+        lastSwipeTimeMs = now
+        callback()
+    }
 
     LaunchedEffect(activeItem?.id) {
         imageScale = 1f
@@ -596,27 +617,7 @@ fun ViewerScreen(
 
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val atFitScale = imageScale <= 1.05f
-        if (atFitScale && zoomChange == 1f && !swipeTriggered) {
-            swipeDistanceX += panChange.x
-            swipeDistanceY += panChange.y
-            val horizontal = kotlin.math.abs(swipeDistanceX)
-            val vertical = kotlin.math.abs(swipeDistanceY)
-            if (horizontal > 120f || vertical > 120f) {
-                if (horizontal > vertical) {
-                    val handled = if (swipeDistanceX < 0f) {
-                        onNext?.invoke() != null
-                    } else {
-                        onPrevious?.invoke() != null
-                    }
-                    swipeTriggered = handled
-                } else {
-                    swipeTriggered = true
-                    if (swipeDistanceY > 0f) onBack() else onDetails()
-                }
-                swipeDistanceX = 0f
-                swipeDistanceY = 0f
-            }
-        } else {
+        if (!atFitScale || zoomChange != 1f) {
             imageScale = (imageScale * zoomChange).coerceIn(1f, 10f)
             if (imageScale <= 1.01f) {
                 imageScale = 1f
@@ -640,6 +641,7 @@ fun ViewerScreen(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             androidx.compose.animation.AnimatedContent(
                 targetState = activeItem,
+                contentKey = { it?.id ?: -1L },
                 transitionSpec = {
                     val spec = tween<androidx.compose.ui.unit.IntOffset>(
                         durationMillis = 220,
@@ -665,12 +667,12 @@ fun ViewerScreen(
                             displayedItem.uri,
                             Modifier
                                 .fillMaxSize()
-                                .pointerInput(Unit) { detectTapGestures(onTap = { chromeVisible = !chromeVisible }) },
+                                .pointerInput(displayedItem.id) { detectTapGestures(onTap = { chromeVisible = !chromeVisible }) },
                             chromeVisible = chromeVisible,
-                            onPrevious = onPrevious,
-                            onNext = onNext,
-                            onBack = onBack,
-                            onDetails = onDetails,
+                            onPrevious = ::triggerSwipePrevious.takeIf { onPrevious != null },
+                            onNext = ::triggerSwipeNext.takeIf { onNext != null },
+                            onBack = currentOnBack,
+                            onDetails = currentOnDetails,
                         )
                     } else {
                         AsyncImage(
@@ -685,7 +687,7 @@ fun ViewerScreen(
                                     translationY = imageOffsetY
                                 }
                                 .transformable(transformState)
-                                .pointerInput(imageScale) {
+                                .pointerInput(displayedItem.id, imageScale) {
                                     if (imageScale > 1.05f) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
@@ -694,9 +696,31 @@ fun ViewerScreen(
                                             imageOffsetX = (imageOffsetX + dragAmount.x * 1.5f).coerceIn(-maxOffsetX, maxOffsetX)
                                             imageOffsetY = (imageOffsetY + dragAmount.y * 1.5f).coerceIn(-maxOffsetY, maxOffsetY)
                                         }
+                                    } else {
+                                        var dx = 0f
+                                        var dy = 0f
+                                        detectDragGestures(
+                                            onDragStart = { dx = 0f; dy = 0f },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                dx += amount.x
+                                                dy += amount.y
+                                            },
+                                            onDragEnd = {
+                                                val h = kotlin.math.abs(dx)
+                                                val v = kotlin.math.abs(dy)
+                                                when {
+                                                    h > 100f && h > v -> if (dx < 0f) triggerSwipeNext() else triggerSwipePrevious()
+                                                    v > 120f && v > h -> if (dy > 0f) currentOnBack() else currentOnDetails()
+                                                }
+                                                dx = 0f
+                                                dy = 0f
+                                            },
+                                            onDragCancel = { dx = 0f; dy = 0f },
+                                        )
                                     }
                                 }
-                                .pointerInput(Unit) {
+                                .pointerInput(displayedItem.id) {
                                     detectTapGestures(
                                         onDoubleTap = {
                                             imageScale = if (imageScale > 1f) 1f else 2.5f
@@ -1045,28 +1069,51 @@ private fun VideoPreview(
         }
     }
 
+    val latestOnNext by androidx.compose.runtime.rememberUpdatedState(onNext)
+    val latestOnPrevious by androidx.compose.runtime.rememberUpdatedState(onPrevious)
+    val latestOnBack by androidx.compose.runtime.rememberUpdatedState(onBack)
+    val latestOnDetails by androidx.compose.runtime.rememberUpdatedState(onDetails)
+
     Box(
         modifier
-            .pointerInput(Unit) {
+            .pointerInput(uri) {
                 var distanceX = 0f
                 var distanceY = 0f
+                var triggered = false
                 detectDragGestures(
+                    onDragStart = {
+                        distanceX = 0f
+                        distanceY = 0f
+                        triggered = false
+                    },
                     onDrag = { change, amount ->
                         change.consume()
                         distanceX += amount.x
                         distanceY += amount.y
                     },
                     onDragEnd = {
-                        val horizontal = kotlin.math.abs(distanceX)
-                        val vertical = kotlin.math.abs(distanceY)
-                        when {
-                            horizontal > 120f && horizontal > vertical -> if (distanceX < 0f) onNext?.invoke() else onPrevious?.invoke()
-                            vertical > 120f && vertical > horizontal -> if (distanceY > 0f) onBack() else onDetails()
+                        if (!triggered) {
+                            val horizontal = kotlin.math.abs(distanceX)
+                            val vertical = kotlin.math.abs(distanceY)
+                            when {
+                                horizontal > 120f && horizontal > vertical -> {
+                                    triggered = true
+                                    if (distanceX < 0f) latestOnNext?.invoke() else latestOnPrevious?.invoke()
+                                }
+                                vertical > 120f && vertical > horizontal -> {
+                                    triggered = true
+                                    if (distanceY > 0f) latestOnBack() else latestOnDetails()
+                                }
+                            }
                         }
                         distanceX = 0f
                         distanceY = 0f
                     },
-                    onDragCancel = { distanceX = 0f; distanceY = 0f },
+                    onDragCancel = {
+                        distanceX = 0f
+                        distanceY = 0f
+                        triggered = false
+                    },
                 )
             }
             .pointerInput(exoPlayer, durationMs) {

@@ -12,6 +12,12 @@ interface AppLockRepository {
 
     fun isAuthModeEnabled(mode: String): Boolean
     fun setAuthModeEnabled(mode: String, enabled: Boolean)
+    fun hasPrimaryAuthMode(): Boolean
+    fun applyAuthConfiguration(
+        deviceEnabled: Boolean,
+        customEnabled: Boolean,
+        biometricEnabled: Boolean,
+    ): Result<Unit>
 
     fun getFailedAttempts(): Int
     fun recordFailedAttempt(): Int

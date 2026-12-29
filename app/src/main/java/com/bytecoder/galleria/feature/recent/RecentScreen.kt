@@ -71,6 +71,27 @@ fun RecentRoute(
         ),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME &&
+                com.bytecoder.galleria.core.permissions.MediaPermissionManager.hasMediaAccess(context) &&
+                uiState.media.isEmpty()
+            ) {
+                viewModel.onEvent(RecentEvent.Refresh)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) {
+        if (com.bytecoder.galleria.core.permissions.MediaPermissionManager.hasMediaAccess(context) &&
+            uiState.media.isEmpty()
+        ) {
+            viewModel.onEvent(RecentEvent.Refresh)
+        }
+    }
     RecentScreen(
         uiState = uiState,
         onEvent = viewModel::onEvent,

@@ -49,7 +49,9 @@ class CloudBackupRepositoryImpl(
 ) : CloudBackupRepository {
 
     private val queueMutex = Mutex()
+    private val restoreMutex = Mutex()
     private val pauseRequested = AtomicBoolean(false)
+    private val cancelRestoreRequested = AtomicBoolean(false)
 
     private val _progress = MutableStateFlow(BackupProgress())
     override val progress: StateFlow<BackupProgress> = _progress.asStateFlow()
@@ -480,94 +482,148 @@ class CloudBackupRepositoryImpl(
             }
     }
 
+    override fun cancelRestore() {
+        cancelRestoreRequested.set(true)
+    }
+
     override suspend fun restoreRecord(
         record: BackupRecord,
         onProgress: (Long, Long) -> Unit,
     ): Result<com.bytecoder.galleria.domain.repository.RestoreItemOutcome> = withContext(Dispatchers.IO) {
-        runCatching {
-            val driveFileId = record.driveFileId
-                ?: throw IllegalStateException("This item does not have a Google Drive file ID.")
-
-            val safeIsVideo = record.isVideo || record.mimeType.startsWith("video/", ignoreCase = true)
-            val collectionUri = if (safeIsVideo) {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            }
-            val safeMime = when {
-                safeIsVideo && record.mimeType.startsWith("video/", ignoreCase = true) -> record.mimeType
-                !safeIsVideo && record.mimeType.startsWith("image/", ignoreCase = true) -> record.mimeType
-                safeIsVideo -> "video/mp4"
-                else -> "image/jpeg"
-            }
-            val safeFileName = record.fileName
-                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                .trim()
-                .ifBlank { if (safeIsVideo) "restored_video.mp4" else "restored_photo.jpg" }
-            val safeAlbum = record.albumName
-                .substringAfterLast('/')
-                .substringAfterLast('\\')
-                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                .trim()
-                .ifBlank { "Restored" }
-            val baseDir = if (safeIsVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-            val relativePath = "$baseDir/Galleria Restored/$safeAlbum"
-
-            // Duplicate prevention: skip only if already present in Galleria Restored/<Album>/
-            // OR if the original local URI still exists with matching non-zero size.
-            if (isAlreadyRestoredLocally(collectionUri, relativePath, safeFileName, record)) {
-                onProgress(record.sizeBytes, record.sizeBytes)
-                return@runCatching com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS
-            }
-
-            val token = authRepository.getValidAccessToken()
-                ?: throw DriveApiException.Unauthorized()
-
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, safeMime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "$relativePath/")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-
-            val targetUri = contentResolver.insert(collectionUri, values)
-                ?: throw IOException("Could not create MediaStore entry for $safeFileName.")
-
-            try {
-                var writtenBytes = 0L
-                contentResolver.openOutputStream(targetUri, "w")?.use { output ->
-                    driveApiClient.downloadFile(
-                        accessToken = token,
-                        driveFileId = driveFileId,
-                        expectedBytes = record.sizeBytes,
-                        outputStream = output,
-                        onProgress = { done, total ->
-                            writtenBytes = done
-                            onProgress(done, total)
-                        },
-                    )
-                } ?: throw IOException("Could not open output stream for $safeFileName.")
-
-                if (writtenBytes == 0L && record.sizeBytes > 0L) {
-                    throw IOException("Downloaded 0 bytes for $safeFileName.")
-                }
-
-                val completedValues = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                contentResolver.update(targetUri, completedValues, null, null)
-                // Notify all relevant MediaStore observers so galleries & thumbnails refresh immediately.
-                runCatching {
-                    contentResolver.notifyChange(collectionUri, null)
-                    contentResolver.notifyChange(MediaStore.Files.getContentUri("external"), null)
-                }
-                com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED
-            } catch (e: Throwable) {
-                runCatching { contentResolver.delete(targetUri, null, null) }
-                throw e
-            }
+        if (!restoreMutex.tryLock()) {
+            return@withContext Result.failure(IllegalStateException("A restore operation is already in progress."))
+        }
+        try {
+            cancelRestoreRequested.set(false)
+            val result = restoreRecordInternal(record, notifyMediaStore = true, onProgress = onProgress)
+            result
+        } finally {
+            restoreMutex.unlock()
         }
     }
+
+    private suspend fun restoreRecordInternal(
+        record: BackupRecord,
+        notifyMediaStore: Boolean,
+        onProgress: (Long, Long) -> Unit,
+    ): Result<com.bytecoder.galleria.domain.repository.RestoreItemOutcome> {
+        if (cancelRestoreRequested.get()) {
+            return Result.failure(kotlinx.coroutines.CancellationException("Restore cancelled."))
+        }
+        val driveFileId = record.driveFileId
+            ?: return Result.failure(IllegalStateException("This item does not have a Google Drive file ID."))
+
+        val safeIsVideo = record.isVideo || record.mimeType.startsWith("video/", ignoreCase = true)
+        val collectionUri = if (safeIsVideo) {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+        val safeMime = when {
+            safeIsVideo && record.mimeType.startsWith("video/", ignoreCase = true) -> record.mimeType
+            !safeIsVideo && record.mimeType.startsWith("image/", ignoreCase = true) -> record.mimeType
+            safeIsVideo -> "video/mp4"
+            else -> "image/jpeg"
+        }
+        val safeFileName = record.fileName
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .ifBlank { if (safeIsVideo) "restored_video.mp4" else "restored_photo.jpg" }
+        val safeAlbum = record.albumName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .ifBlank { "Restored" }
+        val baseDir = if (safeIsVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+        val relativePath = "$baseDir/Galleria Restored/$safeAlbum"
+
+        // Duplicate prevention: skip only if a completed (IS_PENDING = 0) matching copy exists.
+        if (isAlreadyRestoredLocally(collectionUri, relativePath, safeFileName, record)) {
+            onProgress(record.sizeBytes, record.sizeBytes)
+            return Result.success(com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS)
+        }
+
+        // Fast storage check before opening network download or MediaStore entry.
+        val requiredSpace = record.sizeBytes + STORAGE_SAFETY_MARGIN_BYTES
+        val availableSpace = getAvailableStorageBytes()
+        if (availableSpace > 0L && record.sizeBytes > 0L && availableSpace < requiredSpace) {
+            return Result.failure(IOException("Insufficient storage space to restore $safeFileName."))
+        }
+
+        val token = authRepository.getValidAccessToken()
+            ?: return Result.failure(DriveApiException.Unauthorized())
+
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, safeMime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$relativePath/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+
+        val targetUri = try {
+            contentResolver.insert(collectionUri, values)
+        } catch (e: Exception) {
+            return Result.failure(IOException("MediaStore rejected $safeFileName: ${e.localizedMessage}"))
+        } ?: return Result.failure(IOException("Could not create MediaStore entry for $safeFileName."))
+
+        return try {
+            var writtenBytes = 0L
+            contentResolver.openOutputStream(targetUri, "w")?.use { output ->
+                driveApiClient.downloadFile(
+                    accessToken = token,
+                    driveFileId = driveFileId,
+                    expectedBytes = record.sizeBytes,
+                    outputStream = output,
+                    isCancelled = { cancelRestoreRequested.get() },
+                    onProgress = { done, total ->
+                        writtenBytes = done
+                        onProgress(done, total)
+                    },
+                )
+            } ?: throw IOException("Could not open output stream for $safeFileName.")
+
+            if (writtenBytes == 0L && record.sizeBytes > 0L) {
+                throw IOException("Downloaded 0 bytes for $safeFileName.")
+            }
+
+            val completedValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            val updatedRows = contentResolver.update(targetUri, completedValues, null, null)
+            if (updatedRows == 0) {
+                throw IOException("Could not finalize restored file $safeFileName.")
+            }
+
+            if (notifyMediaStore) {
+                notifyGalleryRefresh()
+            }
+            Result.success(com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            runCatching { contentResolver.delete(targetUri, null, null) }
+            throw ce
+        } catch (e: DriveApiException.Unauthorized) {
+            runCatching { contentResolver.delete(targetUri, null, null) }
+            authRepository.markNeedsReauth()
+            Result.failure(e)
+        } catch (e: Exception) {
+            runCatching { contentResolver.delete(targetUri, null, null) }
+            Result.failure(e)
+        }
+    }
+
+    private fun notifyGalleryRefresh() {
+        runCatching {
+            contentResolver.notifyChange(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, null)
+            contentResolver.notifyChange(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null)
+            contentResolver.notifyChange(MediaStore.Files.getContentUri("external"), null)
+        }
+    }
+
+    private fun getAvailableStorageBytes(): Long = runCatching {
+        val stat = android.os.StatFs(Environment.getDataDirectory().path)
+        stat.availableBlocksLong * stat.blockSizeLong
+    }.getOrDefault(0L)
 
     private fun isAlreadyRestoredLocally(
         collectionUri: Uri,
@@ -575,10 +631,14 @@ class CloudBackupRepositoryImpl(
         safeFileName: String,
         record: BackupRecord,
     ): Boolean {
-        // 1. Check Galleria Restored/<Album>/ by exact DISPLAY_NAME + SIZE (non-zero match).
+        // 1. Check Galleria Restored/<Album>/ by exact DISPLAY_NAME + SIZE, ignoring incomplete IS_PENDING=1 rows.
         val restoredCopyExists = runCatching {
-            val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE)
-            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+            val projection = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.IS_PENDING,
+            )
+            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
             val args = arrayOf(safeFileName, "${relativePath.trimEnd('/')}/")
             contentResolver.query(collectionUri, projection, selection, args, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
@@ -611,15 +671,31 @@ class CloudBackupRepositoryImpl(
         albumName: String,
         onProgress: (Int, Int, String) -> Unit,
     ): Result<com.bytecoder.galleria.domain.repository.RestoreBatchResult> = withContext(Dispatchers.IO) {
-        val items = backupDao.getCompletedByAlbum(albumName).map(mapper::toDomain)
-        Result.success(restoreBatch(items, onProgress))
+        if (!restoreMutex.tryLock()) {
+            return@withContext Result.failure(IllegalStateException("A restore operation is already in progress."))
+        }
+        try {
+            cancelRestoreRequested.set(false)
+            val items = backupDao.getCompletedByAlbum(albumName).map(mapper::toDomain)
+            Result.success(restoreBatch(items, onProgress))
+        } finally {
+            restoreMutex.unlock()
+        }
     }
 
     override suspend fun restoreAll(
         onProgress: (Int, Int, String) -> Unit,
     ): Result<com.bytecoder.galleria.domain.repository.RestoreBatchResult> = withContext(Dispatchers.IO) {
-        val items = backupDao.getAllCompleted().map(mapper::toDomain)
-        Result.success(restoreBatch(items, onProgress))
+        if (!restoreMutex.tryLock()) {
+            return@withContext Result.failure(IllegalStateException("A restore operation is already in progress."))
+        }
+        try {
+            cancelRestoreRequested.set(false)
+            val items = backupDao.getAllCompleted().map(mapper::toDomain)
+            Result.success(restoreBatch(items, onProgress))
+        } finally {
+            restoreMutex.unlock()
+        }
     }
 
     private suspend fun restoreBatch(
@@ -630,19 +706,42 @@ class CloudBackupRepositoryImpl(
         var skipped = 0
         var failed = 0
         var firstError: String? = null
-        items.forEachIndexed { index, record ->
-            onProgress(index + 1, items.size, record.fileName)
-            val result = restoreRecord(record)
-            result.onSuccess { outcome ->
-                when (outcome) {
-                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED -> restored++
-                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS -> skipped++
+        try {
+            items.forEachIndexed { index, record ->
+                if (cancelRestoreRequested.get()) {
+                    if (firstError == null) firstError = "Cancelled by user"
+                    return@forEachIndexed
                 }
-            }.onFailure { error ->
-                failed++
-                if (firstError == null) {
-                    firstError = "${record.fileName}: ${error.localizedMessage ?: "Restore failed"}"
+                onProgress(index + 1, items.size, record.fileName)
+                val result = try {
+                    restoreRecordInternal(record, notifyMediaStore = false, onProgress = { _, _ -> })
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    if (firstError == null) firstError = "Cancelled"
+                    return@forEachIndexed
                 }
+                result.onSuccess { outcome ->
+                    when (outcome) {
+                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED -> restored++
+                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS -> skipped++
+                    }
+                }.onFailure { error ->
+                    failed++
+                    if (firstError == null) {
+                        firstError = "${record.fileName}: ${error.localizedMessage ?: "Restore failed"}"
+                    }
+                    // Fail fast on auth expiration or offline network so the app doesn't stall across 100 files.
+                    if (error is DriveApiException.Unauthorized ||
+                        error is java.net.UnknownHostException ||
+                        error is java.net.ConnectException
+                    ) {
+                        cancelRestoreRequested.set(true)
+                    }
+                }
+            }
+        } finally {
+            // Fire ONE single MediaStore notification for the whole batch — eliminates observer storm & freezing.
+            if (restored > 0) {
+                notifyGalleryRefresh()
             }
         }
         return com.bytecoder.galleria.domain.repository.RestoreBatchResult(
@@ -651,6 +750,10 @@ class CloudBackupRepositoryImpl(
             failed = failed,
             firstError = firstError,
         )
+    }
+
+    private companion object {
+        const val STORAGE_SAFETY_MARGIN_BYTES = 50L * 1024L * 1024L // 50 MB buffer
     }
 
     override suspend fun deleteCloudCopy(record: BackupRecord): Result<Unit> =

@@ -228,25 +228,36 @@ class GoogleDriveApiClient {
         driveFileId: String,
         expectedBytes: Long,
         outputStream: OutputStream,
+        isCancelled: () -> Boolean = { false },
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
         var endpoint = "$DRIVE_API_BASE/files/$driveFileId?alt=media"
+        var sendAuthHeader = true
         var redirectCount = 0
         var conn: HttpsURLConnection? = null
         try {
             while (true) {
-                conn = openHttps(endpoint, "GET", accessToken).apply {
-                    instanceFollowRedirects = true
-                    readTimeout = UPLOAD_READ_TIMEOUT_MS
+                if (isCancelled()) throw kotlinx.coroutines.CancellationException("Restore cancelled.")
+                require(endpoint.startsWith("https://")) { "Refusing non-HTTPS download endpoint." }
+                conn = (URL(endpoint).openConnection() as HttpsURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = DOWNLOAD_READ_TIMEOUT_MS
+                    instanceFollowRedirects = false
+                    if (sendAuthHeader) {
+                        setRequestProperty("Authorization", "Bearer $accessToken")
+                    }
                 }
                 val code = conn.responseCode
                 if (code in listOf(301, 302, 303, 307, 308)) {
                     val location = conn.getHeaderField("Location")
                     conn.disconnect()
                     conn = null
-                    if (location.isNullOrBlank() || !location.startsWith("https://") || redirectCount >= 3) {
+                    if (location.isNullOrBlank() || !location.startsWith("https://") || redirectCount >= 4) {
                         throw DriveApiException.Server(code, "Google Drive returned an invalid redirect.")
                     }
+                    // Never leak Bearer token to external signed CDN hosts (e.g. googleusercontent.com).
+                    sendAuthHeader = location.startsWith("https://www.googleapis.com/")
                     endpoint = location
                     redirectCount++
                     continue
@@ -262,6 +273,7 @@ class GoogleDriveApiClient {
                 val buffer = ByteArray(STREAM_BUFFER_BYTES)
                 conn.inputStream.use { input: InputStream ->
                     while (true) {
+                        if (isCancelled()) throw kotlinx.coroutines.CancellationException("Restore cancelled.")
                         val read = input.read(buffer)
                         if (read <= 0) break
                         outputStream.write(buffer, 0, read)
@@ -353,8 +365,9 @@ class GoogleDriveApiClient {
         private const val STREAM_BUFFER_BYTES = 64 * 1024
         private const val DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
         private const val DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
-        private const val CONNECT_TIMEOUT_MS = 20_000
+        private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 30_000
+        private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
         private const val UPLOAD_READ_TIMEOUT_MS = 120_000
     }
 }

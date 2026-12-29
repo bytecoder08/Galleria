@@ -45,22 +45,95 @@ class AppLockPreferencesDataSource(private val preferences: SharedPreferences) {
     // Multi-Auth Mode Toggles
     fun isAuthModeEnabled(mode: String): Boolean = runCatching {
         when (mode) {
-            "In-App PIN" -> preferences.getBoolean(KEY_AUTH_PIN, true)
-            "Device Security" -> preferences.getBoolean(KEY_AUTH_DEVICE, false)
-            "Biometric" -> preferences.getBoolean(KEY_AUTH_BIOMETRIC, false)
+            MODE_IN_APP_PIN -> preferences.getBoolean(KEY_AUTH_PIN, true)
+            MODE_DEVICE_SECURITY -> preferences.getBoolean(KEY_AUTH_DEVICE, false)
+            MODE_BIOMETRIC -> preferences.getBoolean(KEY_AUTH_BIOMETRIC, false)
             else -> false
         }
-    }.getOrDefault(mode == "In-App PIN")
+    }.getOrDefault(mode == MODE_IN_APP_PIN)
+
+    /**
+     * Returns true when at least one mandatory primary lock (Device Security or configured In-App PIN)
+     * is currently enabled. Biometric is optional and never satisfies this requirement on its own.
+     */
+    fun hasPrimaryAuthMode(): Boolean {
+        val deviceEnabled = isAuthModeEnabled(MODE_DEVICE_SECURITY)
+        val customEnabled = isAuthModeEnabled(MODE_IN_APP_PIN) && hasPin()
+        return deviceEnabled || customEnabled
+    }
 
     fun setAuthModeEnabled(mode: String, enabled: Boolean) {
         runCatching {
             val key = when (mode) {
-                "In-App PIN" -> KEY_AUTH_PIN
-                "Device Security" -> KEY_AUTH_DEVICE
-                "Biometric" -> KEY_AUTH_BIOMETRIC
+                MODE_IN_APP_PIN -> KEY_AUTH_PIN
+                MODE_DEVICE_SECURITY -> KEY_AUTH_DEVICE
+                MODE_BIOMETRIC -> KEY_AUTH_BIOMETRIC
                 else -> return
             }
+            if (!enabled) {
+                when (mode) {
+                    MODE_IN_APP_PIN -> {
+                        if (!isAuthModeEnabled(MODE_DEVICE_SECURITY)) {
+                            // Never allow disabling Custom PIN unless Device PIN is active.
+                            return
+                        }
+                    }
+                    MODE_DEVICE_SECURITY -> {
+                        if (!(isAuthModeEnabled(MODE_IN_APP_PIN) && hasPin())) {
+                            // Never allow disabling Device PIN unless a Custom PIN is active.
+                            return
+                        }
+                    }
+                    MODE_BIOMETRIC -> {
+                        // Biometric is optional and can always be disabled.
+                    }
+                }
+            } else if (mode == MODE_BIOMETRIC && !hasPrimaryAuthMode()) {
+                // Never allow enabling a biometric-only configuration.
+                return
+            }
             preferences.edit().putBoolean(key, enabled).apply()
+        }
+    }
+
+    /**
+     * Atomically validates and persists the full Vault authentication configuration.
+     * Enforces that at least one primary method (Device PIN or configured Custom PIN)
+     * remains enabled; Biometric is optional and cannot be the sole method.
+     *
+     * When Custom PIN is intentionally disabled while Device PIN remains enabled,
+     * its saved PIN hash and recovery question/answer are removed in the same edit,
+     * leaving Vault media, encryption keys, Device PIN, and Biometric untouched.
+     */
+    fun applyAuthConfiguration(
+        deviceEnabled: Boolean,
+        customEnabled: Boolean,
+        biometricEnabled: Boolean,
+    ): Result<Unit> {
+        if (!isValidAuthCombination(deviceEnabled, customEnabled, biometricEnabled)) {
+            return Result.failure(IllegalArgumentException(MSG_PRIMARY_AUTH_REQUIRED))
+        }
+        if (customEnabled && !hasPin()) {
+            return Result.failure(
+                IllegalStateException("Set up a Custom PIN before enabling it as an authentication method."),
+            )
+        }
+        return runCatching {
+            val editor = preferences.edit()
+                .putBoolean(KEY_AUTH_DEVICE, deviceEnabled)
+                .putBoolean(KEY_AUTH_PIN, customEnabled)
+                .putBoolean(KEY_AUTH_BIOMETRIC, biometricEnabled)
+
+            if (!customEnabled && deviceEnabled) {
+                editor
+                    .remove(KEY_PIN_HASH)
+                    .remove(KEY_SEC_QUESTION)
+                    .remove(KEY_SEC_ANSWER_HASH)
+                    .putInt(KEY_FAILED_ATTEMPTS, 0)
+                    .remove(KEY_COOLDOWN_UNTIL)
+            }
+
+            editor.apply()
         }
     }
 
@@ -91,14 +164,33 @@ class AppLockPreferencesDataSource(private val preferences: SharedPreferences) {
             .joinToString("") { byte -> "%02x".format(byte) }
     }.getOrDefault(value)
 
-    private companion object {
-        const val KEY_PIN_HASH = "pin_hash"
-        const val KEY_SEC_QUESTION = "security_question"
-        const val KEY_SEC_ANSWER_HASH = "security_answer_hash"
-        const val KEY_AUTH_PIN = "auth_pin_enabled"
-        const val KEY_AUTH_DEVICE = "auth_device_enabled"
-        const val KEY_AUTH_BIOMETRIC = "auth_biometric_enabled"
-        const val KEY_FAILED_ATTEMPTS = "failed_attempts"
-        const val KEY_COOLDOWN_UNTIL = "cooldown_until"
+    companion object {
+        const val MODE_IN_APP_PIN = "In-App PIN"
+        const val MODE_DEVICE_SECURITY = "Device Security"
+        const val MODE_BIOMETRIC = "Biometric"
+
+        const val MSG_PRIMARY_AUTH_REQUIRED =
+            "At least one primary authentication method must remain enabled. Enable Device PIN before disabling Custom PIN."
+        const val MSG_ENABLE_CUSTOM_BEFORE_DISABLING_DEVICE =
+            "At least one primary authentication method must remain enabled. Enable Custom PIN before disabling Device PIN."
+
+        fun isValidAuthCombination(
+            deviceEnabled: Boolean,
+            customEnabled: Boolean,
+            biometricEnabled: Boolean,
+        ): Boolean = when {
+            deviceEnabled || customEnabled -> true
+            biometricEnabled -> false // Biometric cannot be the sole auth method.
+            else -> false
+        }
+
+        private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_SEC_QUESTION = "security_question"
+        private const val KEY_SEC_ANSWER_HASH = "security_answer_hash"
+        private const val KEY_AUTH_PIN = "auth_pin_enabled"
+        private const val KEY_AUTH_DEVICE = "auth_device_enabled"
+        private const val KEY_AUTH_BIOMETRIC = "auth_biometric_enabled"
+        private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
+        private const val KEY_COOLDOWN_UNTIL = "cooldown_until"
     }
 }

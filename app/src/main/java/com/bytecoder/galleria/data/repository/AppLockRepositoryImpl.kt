@@ -15,6 +15,12 @@ class AppLockRepositoryImpl(private val dataSource: AppLockPreferencesDataSource
 
     override fun isAuthModeEnabled(mode: String): Boolean = dataSource.isAuthModeEnabled(mode)
     override fun setAuthModeEnabled(mode: String, enabled: Boolean) = dataSource.setAuthModeEnabled(mode, enabled)
+    override fun hasPrimaryAuthMode(): Boolean = dataSource.hasPrimaryAuthMode()
+    override fun applyAuthConfiguration(
+        deviceEnabled: Boolean,
+        customEnabled: Boolean,
+        biometricEnabled: Boolean,
+    ): Result<Unit> = dataSource.applyAuthConfiguration(deviceEnabled, customEnabled, biometricEnabled)
 
     override fun getFailedAttempts(): Int = dataSource.getFailedAttempts()
     override fun recordFailedAttempt(): Int = dataSource.recordFailedAttempt()

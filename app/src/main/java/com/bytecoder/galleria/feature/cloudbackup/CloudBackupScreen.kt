@@ -208,8 +208,9 @@ fun CloudBackupScreen(
                             },
                             style = MaterialTheme.typography.labelLarge,
                         )
+                        val uploadFraction = (percent / 100f).coerceIn(0f, 1f)
                         LinearProgressIndicator(
-                            progress = { percent / 100f },
+                            progress = { uploadFraction },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
@@ -220,13 +221,26 @@ fun CloudBackupScreen(
                     }
                     if (restoreState.isRestoring) {
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Restoring ${restoreState.label} (${restoreState.completed}/${restoreState.total})",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Restoring ${restoreState.label} (${restoreState.completed}/${restoreState.total})",
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = viewModel::cancelActiveRestore) {
+                                Text("Cancel")
+                            }
+                        }
                         if (restoreState.total > 0) {
+                            // Capture finite value outside the semantics/draw lambda so resetting
+                            // RestoreStatusState to total = 0 cannot evaluate 0f / 0f (NaN).
+                            val restoreFraction = restoreState.progressFraction
                             LinearProgressIndicator(
-                                progress = { restoreState.completed.toFloat() / restoreState.total.toFloat() },
+                                progress = { restoreFraction },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         } else {

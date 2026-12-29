@@ -1,6 +1,5 @@
 package com.bytecoder.galleria.feature.permissions
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,6 +71,11 @@ fun PermissionScreen(
             }
         }
 
-        Text("Back", modifier = Modifier.padding(top = 20.dp).clickable(onClick = onBack))
+        androidx.compose.material3.TextButton(
+            onClick = onBack,
+            modifier = Modifier.padding(top = 12.dp),
+        ) {
+            Text("Back")
+        }
     }
 }

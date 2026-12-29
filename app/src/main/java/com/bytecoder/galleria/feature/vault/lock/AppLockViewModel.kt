@@ -38,6 +38,12 @@ class AppLockViewModel(
 
     fun isAuthModeEnabled(mode: String): Boolean = appLockRepository.isAuthModeEnabled(mode)
     fun setAuthModeEnabled(mode: String, enabled: Boolean) = appLockRepository.setAuthModeEnabled(mode, enabled)
+    fun hasPrimaryAuthMode(): Boolean = appLockRepository.hasPrimaryAuthMode()
+    fun applyAuthConfiguration(
+        deviceEnabled: Boolean,
+        customEnabled: Boolean,
+        biometricEnabled: Boolean,
+    ): Result<Unit> = appLockRepository.applyAuthConfiguration(deviceEnabled, customEnabled, biometricEnabled)
 
     fun recordFailedAttempt(): Int = appLockRepository.recordFailedAttempt()
     fun resetFailedAttempts() = appLockRepository.resetFailedAttempts()

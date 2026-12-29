@@ -60,6 +60,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bytecoder.galleria.core.di.AppContainer
 import com.bytecoder.galleria.core.ui.components.AppModalBottomSheet
 import com.bytecoder.galleria.core.ui.components.AppTopBar
+import com.bytecoder.galleria.data.datasource.local.AppLockPreferencesDataSource
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,16 +88,28 @@ fun AppLockScreen(
         null
     }
 
-    val enabledModes = remember {
-        listOf("Biometric", "Device Security", "In-App PIN").filter { viewModel.isAuthModeEnabled(it) }
-            .ifEmpty { listOf("In-App PIN") }
+    val hasPinNow = appContainer.hasAppLockPin
+    val hasDeviceNow = viewModel.isAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY)
+    val hasCustomNow = hasPinNow && viewModel.isAuthModeEnabled(AppLockPreferencesDataSource.MODE_IN_APP_PIN)
+    val hasBiometricNow = viewModel.isAuthModeEnabled(AppLockPreferencesDataSource.MODE_BIOMETRIC)
+    val hasPrimaryAuthNow = hasDeviceNow || hasCustomNow
+    val hasInvalidBiometricOnly = !hasPrimaryAuthNow && hasBiometricNow
+
+    val enabledModes = remember(hasPrimaryAuthNow, hasDeviceNow, hasCustomNow, hasBiometricNow) {
+        buildList {
+            // Biometric is optional and only active when a primary lock is configured.
+            if (hasPrimaryAuthNow && hasBiometricNow) add(AppLockPreferencesDataSource.MODE_BIOMETRIC)
+            if (hasDeviceNow) add(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY)
+            if (hasCustomNow) add(AppLockPreferencesDataSource.MODE_IN_APP_PIN)
+        }
     }
 
     val defaultMode = remember(enabledModes) {
         when {
-            "Biometric" in enabledModes -> "Biometric"
-            "Device Security" in enabledModes -> "Device Security"
-            else -> "In-App PIN"
+            AppLockPreferencesDataSource.MODE_BIOMETRIC in enabledModes -> AppLockPreferencesDataSource.MODE_BIOMETRIC
+            AppLockPreferencesDataSource.MODE_DEVICE_SECURITY in enabledModes -> AppLockPreferencesDataSource.MODE_DEVICE_SECURITY
+            AppLockPreferencesDataSource.MODE_IN_APP_PIN in enabledModes -> AppLockPreferencesDataSource.MODE_IN_APP_PIN
+            else -> ""
         }
     }
 
@@ -124,33 +137,88 @@ fun AppLockScreen(
     var currentSystemTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val hasPin = appContainer.hasAppLockPin
-    val verifying = hasPin && !changingPin
+    val hasAnyVaultAuth = hasPrimaryAuthNow
+    val isNewVaultCreation = remember { !hasPrimaryAuthNow && !hasBiometricNow }
+    var choseCustomSetup by rememberSaveable { mutableStateOf(false) }
+    var enableDeviceWithCustom by rememberSaveable { mutableStateOf(false) }
+    var pendingReconfigDeviceAuth by rememberSaveable { mutableStateOf(false) }
+    var showBiometricSetupDialog by rememberSaveable { mutableStateOf(false) }
+    var biometricSetupError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val showSetupChoice = !hasAnyVaultAuth && !changingPin && !choseCustomSetup
+    val verifying = hasAnyVaultAuth && !changingPin && !choseCustomSetup
     val isCooldownActive = cooldownUntilMs > currentSystemTimeMs
     val remainingCooldownSeconds = ((cooldownUntilMs - currentSystemTimeMs) / 1000L).coerceAtLeast(0L)
+
+    fun checkBiometricAvailability(): String? {
+        val biometricManager = BiometricManager.from(context)
+        return when (
+            biometricManager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            )
+        ) {
+            BiometricManager.BIOMETRIC_SUCCESS -> null
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                "No fingerprint or biometric credential is enrolled on this device. You can add one in Android Settings and enable it later in Vault Settings."
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
+                "This device does not support biometric authentication. You can continue using your primary Vault lock."
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
+                "Biometric hardware is currently unavailable. You can enable it later in Vault Settings."
+            else -> "Biometric authentication is unavailable on this device. You can continue using your primary Vault lock."
+        }
+    }
+
+    fun finishPrimarySetup() {
+        if (isNewVaultCreation && !viewModel.isAuthModeEnabled(AppLockPreferencesDataSource.MODE_BIOMETRIC)) {
+            biometricSetupError = null
+            showBiometricSetupDialog = true
+        } else {
+            onSuccess()
+        }
+    }
+
+    fun handleAuthenticated(fromDeviceReconfig: Boolean = false) {
+        viewModel.resetFailedAttempts()
+        if (fromDeviceReconfig) {
+            pendingReconfigDeviceAuth = false
+            viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY, true)
+            Toast.makeText(context, "Device PIN enabled as primary Vault lock.", Toast.LENGTH_SHORT).show()
+            onSuccess()
+        } else if (allowChange) {
+            changingPin = true
+            pin = ""
+            confirmation = ""
+            isConfirmingStep = false
+            message = null
+        } else {
+            onSuccess()
+        }
+    }
 
     val deviceLockLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.resetFailedAttempts()
-            onSuccess()
+            handleAuthenticated(fromDeviceReconfig = pendingReconfigDeviceAuth)
         } else {
+            pendingReconfigDeviceAuth = false
             message = "Device credential authentication cancelled or failed."
         }
     }
 
     fun launchBiometricAuth() {
+        if (!hasPrimaryAuthNow) {
+            message = AppLockPreferencesDataSource.MSG_PRIMARY_AUTH_REQUIRED
+            return
+        }
         val act = fragmentActivity
         if (act == null) {
             message = "Biometric authentication is unavailable."
             return
         }
-        val biometricManager = BiometricManager.from(context)
-        val canAuth = biometricManager.canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
-        )
-        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-            message = "No biometric hardware or fingerprints enrolled. Switch to In-App PIN or Device Security."
+        val bioError = checkBiometricAvailability()
+        if (bioError != null) {
+            message = bioError
             return
         }
 
@@ -161,8 +229,7 @@ fun AppLockScreen(
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    viewModel.resetFailedAttempts()
-                    onSuccess()
+                    handleAuthenticated()
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -211,11 +278,11 @@ fun AppLockScreen(
                     ContextCompat.getMainExecutor(act),
                     object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            viewModel.resetFailedAttempts()
-                            onSuccess()
+                            handleAuthenticated(fromDeviceReconfig = pendingReconfigDeviceAuth)
                         }
 
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            pendingReconfigDeviceAuth = false
                             if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
                                 errorCode != BiometricPrompt.ERROR_CANCELED
                             ) {
@@ -270,6 +337,12 @@ fun AppLockScreen(
         if (isCooldownActive) {
             pin = ""
             message = "Cooldown active. Please wait $remainingCooldownSeconds seconds."
+            return
+        }
+
+        if (!viewModel.isAuthModeEnabled(AppLockPreferencesDataSource.MODE_IN_APP_PIN)) {
+            pin = ""
+            message = "Custom PIN authentication is disabled. Use your active Vault lock method."
             return
         }
 
@@ -405,7 +478,79 @@ fun AppLockScreen(
                 }
             }
 
-            if (verifying && activeAuthMode == "Biometric") {
+            if (showSetupChoice) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(20.dp).size(38.dp),
+                    )
+                }
+                Text(if (hasInvalidBiometricOnly) "Restore Primary Lock" else "Choose Vault Lock", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (hasInvalidBiometricOnly) {
+                        "A primary lock (Device PIN or Custom PIN) is required alongside Biometric unlock. Choose one to restore full protection. Your Vault media and existing settings are preserved."
+                    } else {
+                        "Choose how you want to protect your private Vault."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),
+                )
+                Button(
+                    onClick = {
+                        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        if (keyguard != null && keyguard.isKeyguardSecure) {
+                            if (hasInvalidBiometricOnly) {
+                                pendingReconfigDeviceAuth = true
+                                launchDeviceLockAuth()
+                            } else {
+                                viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY, true)
+                                viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_IN_APP_PIN, false)
+                                Toast.makeText(context, "Device PIN lock enabled for Vault", Toast.LENGTH_SHORT).show()
+                                finishPrimarySetup()
+                            }
+                        } else {
+                            message = "No screen lock PIN, pattern, or password is set on this device."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                ) { Text("Device PIN") }
+                OutlinedButton(
+                    onClick = {
+                        enableDeviceWithCustom = false
+                        choseCustomSetup = true
+                        message = null
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                ) { Text("Custom PIN") }
+                OutlinedButton(
+                    onClick = {
+                        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        if (keyguard != null && keyguard.isKeyguardSecure) {
+                            enableDeviceWithCustom = true
+                            choseCustomSetup = true
+                            message = null
+                        } else {
+                            message = "Set a device screen lock first, or choose Custom PIN."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Both (Device PIN & Custom PIN)") }
+                message?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+            } else if (verifying && activeAuthMode == "Biometric") {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -649,12 +794,15 @@ fun AppLockScreen(
     fun completePinSetupLater() {
         showRecoveryPromptSheet = false
         viewModel.savePin(pendingPin)
+        if (enableDeviceWithCustom) {
+            viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY, true)
+        }
         Toast.makeText(
             context,
             "You can set a recovery question later in Vault Settings → Security Question & Recovery",
             Toast.LENGTH_LONG,
         ).show()
-        onSuccess()
+        finishPrimarySetup()
     }
 
     if (showRecoveryPromptSheet) {
@@ -715,79 +863,177 @@ fun AppLockScreen(
     }
 
     if (showRecoverySetupDialog) {
-        val suggestedQuestions = remember {
-            listOf(
-                "First pet's name?" to "What is the name of your first pet?",
-                "City of birth?" to "In which city were you born?",
-                "Favorite teacher?" to "What is your favorite teacher's name?",
-            )
-        }
-        AlertDialog(
-            onDismissRequest = {
+        VaultSecurityQuestionDialog(
+            question = recoveryQuestionInput,
+            onQuestionChange = { recoveryQuestionInput = it },
+            answer = recoveryAnswerInput,
+            onAnswerChange = { recoveryAnswerInput = it },
+            onSave = {
+                viewModel.savePin(pendingPin)
+                if (enableDeviceWithCustom) {
+                    viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY, true)
+                }
+                viewModel.setSecurityQuestion(recoveryQuestionInput, recoveryAnswerInput)
+                showRecoverySetupDialog = false
+                finishPrimarySetup()
+            },
+            onDismiss = {
                 showRecoverySetupDialog = false
                 showRecoveryPromptSheet = true
             },
-            title = { Text("Set Security Question & Answer") },
+        )
+    }
+
+    if (showBiometricSetupDialog) {
+        val currentBioError = biometricSetupError
+        AlertDialog(
+            onDismissRequest = {
+                showBiometricSetupDialog = false
+                onSuccess()
+            },
+            title = { Text(if (currentBioError == null) "Enable Biometric Unlock?" else "Biometric Unavailable") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Create a recovery question and answer so you can recover your Vault data and reset your PIN if you forget it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
                     ) {
-                        suggestedQuestions.forEach { (label, fullQuestion) ->
-                            SuggestionChip(
-                                onClick = { recoveryQuestionInput = fullQuestion },
-                                label = { Text(label) },
-                            )
-                        }
+                        Icon(
+                            Icons.Default.Fingerprint,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(14.dp).size(32.dp),
+                        )
                     }
-                    OutlinedTextField(
-                        value = recoveryQuestionInput,
-                        onValueChange = { recoveryQuestionInput = it },
-                        label = { Text("Recovery Question") },
-                        placeholder = { Text("e.g. What is the name of your first pet?") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = recoveryAnswerInput,
-                        onValueChange = { recoveryAnswerInput = it },
-                        label = { Text("Recovery Answer") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(
+                        text = currentBioError
+                            ?: "Add fingerprint or face unlock as an optional extra way to unlock your Vault alongside your primary lock. You can enable or disable it anytime in Vault Settings.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.savePin(pendingPin)
-                        viewModel.setSecurityQuestion(recoveryQuestionInput, recoveryAnswerInput)
-                        showRecoverySetupDialog = false
-                        onSuccess()
-                    },
-                    enabled = recoveryQuestionInput.isNotBlank() && recoveryAnswerInput.isNotBlank(),
-                ) {
-                    Text("Save & Continue")
+                if (currentBioError == null) {
+                    Button(
+                        onClick = {
+                            val availabilityError = checkBiometricAvailability()
+                            if (availabilityError == null) {
+                                viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_BIOMETRIC, true)
+                                Toast.makeText(context, "Biometric unlock enabled for Vault.", Toast.LENGTH_SHORT).show()
+                                showBiometricSetupDialog = false
+                                onSuccess()
+                            } else {
+                                biometricSetupError = availabilityError
+                            }
+                        },
+                    ) {
+                        Text("Enable Biometric")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            showBiometricSetupDialog = false
+                            onSuccess()
+                        },
+                    ) {
+                        Text("Continue")
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showRecoverySetupDialog = false
-                        showRecoveryPromptSheet = true
-                    },
-                ) {
-                    Text("Cancel")
+            dismissButton = if (currentBioError == null) {
+                {
+                    TextButton(
+                        onClick = {
+                            showBiometricSetupDialog = false
+                            onSuccess()
+                        },
+                    ) {
+                        Text("Skip for Now")
+                    }
                 }
+            } else {
+                null
             },
         )
     }
+}
+
+/**
+ * Single unified Vault Security Question & Recovery dialog reused by both initial
+ * PIN setup and Vault Settings so both flows share identical design and behavior.
+ */
+@Composable
+internal fun VaultSecurityQuestionDialog(
+    question: String,
+    onQuestionChange: (String) -> Unit,
+    answer: String,
+    onAnswerChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val suggestedQuestions = remember {
+        listOf(
+            "First pet's name?" to "What is the name of your first pet?",
+            "City of birth?" to "In which city were you born?",
+            "Favorite teacher?" to "What is your favorite teacher's name?",
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Set Security Question & Answer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Create a recovery question and answer so you can recover your Vault data and reset your PIN if you forget it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    suggestedQuestions.forEach { (label, fullQuestion) ->
+                        SuggestionChip(
+                            onClick = { onQuestionChange(fullQuestion) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = onQuestionChange,
+                    label = { Text("Recovery Question") },
+                    placeholder = { Text("e.g. What is the name of your first pet?") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = answer,
+                    onValueChange = onAnswerChange,
+                    label = { Text("Recovery Answer") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSave,
+                enabled = question.isNotBlank() && answer.isNotBlank(),
+            ) {
+                Text("Save & Continue")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

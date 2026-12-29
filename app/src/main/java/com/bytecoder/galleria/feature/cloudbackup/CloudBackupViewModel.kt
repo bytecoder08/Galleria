@@ -48,7 +48,14 @@ data class RestoreStatusState(
     val label: String = "",
     val completed: Int = 0,
     val total: Int = 0,
-)
+) {
+    val progressFraction: Float
+        get() = if (total > 0) {
+            (completed.toFloat() / total.toFloat()).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+        } else {
+            0f
+        }
+}
 
 class CloudBackupViewModel(
     private val appContext: Context,
@@ -70,6 +77,7 @@ class CloudBackupViewModel(
     private val removeRecordsFromList: RemoveBackupRecordsFromListUseCase,
     private val retrySelectedBackups: RetrySelectedBackupsUseCase,
     private val setMediaState: SetMediaStateUseCase,
+    private val onCancelRestore: () -> Unit = {},
 ) : ViewModel() {
 
     val account: StateFlow<BackupAccount> = authRepository.account
@@ -210,52 +218,103 @@ class CloudBackupViewModel(
     }
 
     fun restoreSingle(record: BackupRecord) {
+        if (_restoreState.value.isRestoring) {
+            _messages.tryEmit("A restore is already in progress.")
+            return
+        }
         viewModelScope.launch {
-            _restoreState.value = RestoreStatusState(isRestoring = true, label = record.fileName, completed = 0, total = 1)
-            val result = restoreRecord(record)
-            _restoreState.value = RestoreStatusState()
-            result.onSuccess { outcome ->
-                val msg = when (outcome) {
-                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED ->
-                        "Restored ${record.fileName} to Galleria Restored/${record.albumName}"
-                    com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS ->
-                        "${record.fileName} is already on your device (skipped duplicate)."
+            try {
+                _restoreState.value = RestoreStatusState(isRestoring = true, label = record.fileName, completed = 0, total = 1)
+                val result = restoreRecord(record)
+                result.onSuccess { outcome ->
+                    val msg = when (outcome) {
+                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED ->
+                            "Restored ${record.fileName} to Galleria Restored/${record.albumName}"
+                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS ->
+                            "${record.fileName} is already on your device (skipped duplicate)."
+                    }
+                    _messages.tryEmit(msg)
+                }.onFailure { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Failed to restore ${record.fileName}")
                 }
-                _messages.tryEmit(msg)
-            }.onFailure { e ->
-                _messages.tryEmit(e.localizedMessage ?: "Failed to restore ${record.fileName}")
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                _messages.tryEmit("Restore cancelled.")
+                throw ce
+            } catch (t: Throwable) {
+                _messages.tryEmit(t.localizedMessage ?: "Restore error occurred")
+            } finally {
+                _restoreState.value = RestoreStatusState()
             }
         }
     }
 
     fun restoreCloudAlbum(albumName: String) {
+        if (_restoreState.value.isRestoring) {
+            _messages.tryEmit("A restore is already in progress.")
+            return
+        }
         viewModelScope.launch {
-            _restoreState.value = RestoreStatusState(isRestoring = true, label = albumName)
-            val result = restoreAlbum(albumName) { done, total, name ->
-                _restoreState.value = RestoreStatusState(isRestoring = true, label = name, completed = done, total = total)
-            }
-            _restoreState.value = RestoreStatusState()
-            result.onSuccess { batch ->
-                _messages.tryEmit(formatRestoreBatchMessage(batch, "from $albumName"))
-            }.onFailure { e ->
-                _messages.tryEmit(e.localizedMessage ?: "Failed to restore album $albumName")
+            try {
+                _restoreState.value = RestoreStatusState(isRestoring = true, label = albumName)
+                var lastEmitMs = 0L
+                val result = restoreAlbum(albumName) { done, total, name ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= 150L || done == total) {
+                        lastEmitMs = now
+                        _restoreState.value = RestoreStatusState(isRestoring = true, label = name, completed = done, total = total)
+                    }
+                }
+                result.onSuccess { batch ->
+                    _messages.tryEmit(formatRestoreBatchMessage(batch, "from $albumName"))
+                }.onFailure { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Failed to restore album $albumName")
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                _messages.tryEmit("Restore cancelled.")
+                throw ce
+            } catch (t: Throwable) {
+                _messages.tryEmit(t.localizedMessage ?: "Restore error occurred")
+            } finally {
+                _restoreState.value = RestoreStatusState()
             }
         }
     }
 
     fun restoreAllCloudBackups() {
+        if (_restoreState.value.isRestoring) {
+            _messages.tryEmit("A restore is already in progress.")
+            return
+        }
         viewModelScope.launch {
-            _restoreState.value = RestoreStatusState(isRestoring = true, label = "Preparing restore...")
-            val result = restoreAll { done, total, name ->
-                _restoreState.value = RestoreStatusState(isRestoring = true, label = name, completed = done, total = total)
-            }
-            _restoreState.value = RestoreStatusState()
-            result.onSuccess { batch ->
-                _messages.tryEmit(formatRestoreBatchMessage(batch, "to Galleria Restored"))
-            }.onFailure { e ->
-                _messages.tryEmit(e.localizedMessage ?: "Restore failed")
+            try {
+                _restoreState.value = RestoreStatusState(isRestoring = true, label = "Preparing restore...")
+                var lastEmitMs = 0L
+                val result = restoreAll { done, total, name ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= 150L || done == total) {
+                        lastEmitMs = now
+                        _restoreState.value = RestoreStatusState(isRestoring = true, label = name, completed = done, total = total)
+                    }
+                }
+                result.onSuccess { batch ->
+                    _messages.tryEmit(formatRestoreBatchMessage(batch, "to Galleria Restored"))
+                }.onFailure { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Restore failed")
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                _messages.tryEmit("Restore cancelled.")
+                throw ce
+            } catch (t: Throwable) {
+                _messages.tryEmit(t.localizedMessage ?: "Restore error occurred")
+            } finally {
+                _restoreState.value = RestoreStatusState()
             }
         }
+    }
+
+    fun cancelActiveRestore() {
+        onCancelRestore()
+        _messages.tryEmit("Cancelling restore…")
     }
 
     private fun formatRestoreBatchMessage(
@@ -337,37 +396,49 @@ class CloudBackupViewModel(
     }
 
     fun restoreSelected(records: List<BackupRecord>) {
+        if (_restoreState.value.isRestoring) {
+            _messages.tryEmit("A restore is already in progress.")
+            return
+        }
         val cloudItems = records.filter { !it.driveFileId.isNullOrBlank() }
         if (cloudItems.isEmpty()) {
             _messages.tryEmit("None of the selected items have a completed Google Drive backup.")
             return
         }
         viewModelScope.launch {
-            var restored = 0
-            var skipped = 0
-            var failed = 0
-            var firstError: String? = null
-            _restoreState.value = RestoreStatusState(isRestoring = true, label = "Restoring...", completed = 0, total = cloudItems.size)
-            cloudItems.forEachIndexed { index, record ->
-                _restoreState.value = RestoreStatusState(isRestoring = true, label = record.fileName, completed = index + 1, total = cloudItems.size)
-                val res = restoreRecord(record)
-                res.onSuccess { outcome ->
-                    when (outcome) {
-                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED -> restored++
-                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS -> skipped++
+            try {
+                var restored = 0
+                var skipped = 0
+                var failed = 0
+                var firstError: String? = null
+                _restoreState.value = RestoreStatusState(isRestoring = true, label = "Restoring...", completed = 0, total = cloudItems.size)
+                cloudItems.forEachIndexed { index, record ->
+                    _restoreState.value = RestoreStatusState(isRestoring = true, label = record.fileName, completed = index + 1, total = cloudItems.size)
+                    val res = restoreRecord(record)
+                    res.onSuccess { outcome ->
+                        when (outcome) {
+                            com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED -> restored++
+                            com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS -> skipped++
+                        }
+                    }.onFailure { e ->
+                        failed++
+                        if (firstError == null) firstError = "${record.fileName}: ${e.localizedMessage ?: "Failed"}"
                     }
-                }.onFailure { e ->
-                    failed++
-                    if (firstError == null) firstError = "${record.fileName}: ${e.localizedMessage ?: "Failed"}"
                 }
+                _messages.tryEmit(
+                    formatRestoreBatchMessage(
+                        com.bytecoder.galleria.domain.repository.RestoreBatchResult(restored, skipped, failed, firstError),
+                        "to Galleria Restored",
+                    ),
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                _messages.tryEmit("Restore cancelled.")
+                throw ce
+            } catch (t: Throwable) {
+                _messages.tryEmit(t.localizedMessage ?: "Restore error occurred")
+            } finally {
+                _restoreState.value = RestoreStatusState()
             }
-            _restoreState.value = RestoreStatusState()
-            _messages.tryEmit(
-                formatRestoreBatchMessage(
-                    com.bytecoder.galleria.domain.repository.RestoreBatchResult(restored, skipped, failed, firstError),
-                    "to Galleria Restored",
-                ),
-            )
         }
     }
 
@@ -412,5 +483,6 @@ class CloudBackupViewModelFactory(
             removeRecordsFromList = appContainer.removeBackupRecordsFromListUseCase,
             retrySelectedBackups = appContainer.retrySelectedBackupsUseCase,
             setMediaState = appContainer.setMediaStateUseCase,
+            onCancelRestore = { appContainer.cloudBackupRepository.cancelRestore() },
         ) as T
 }

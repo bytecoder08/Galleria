@@ -4,7 +4,7 @@
     <selectionStates>
       <SelectionState runConfigName="app">
         <option name="selectionMode" value="DROPDOWN" />
-        <DropdownSelection timestamp="2026-12-01T15:21:19.465254600Z">
+        <DropdownSelection timestamp="2026-12-28T14:44:07.507076300Z">
           <Target type="DEFAULT_BOOT">
             <handle>
               <DeviceId pluginId="LocalEmulator" identifier="path=C:\Users\ANAND\.android\avd\Pixel_10_Pro.avd" />
@@ -15,7 +15,7 @@
       </SelectionState>
       <SelectionState runConfigName="androidTest">
         <option name="selectionMode" value="DROPDOWN" />
-        <DropdownSelection timestamp="2026-12-01T15:21:19.465254600Z">
+        <DropdownSelection timestamp="2026-12-28T14:43:55.354611200Z">
           <Target type="DEFAULT_BOOT">
             <handle>
               <DeviceId pluginId="LocalEmulator" identifier="path=C:\Users\ANAND\.android\avd\Pixel_10_Pro.avd" />
@@ -26,7 +26,7 @@
       </SelectionState>
       <SelectionState runConfigName="main">
         <option name="selectionMode" value="DROPDOWN" />
-        <DropdownSelection timestamp="2026-12-01T15:21:19.465254600Z">
+        <DropdownSelection timestamp="2026-12-28T14:44:02.061211300Z">
           <Target type="DEFAULT_BOOT">
             <handle>
               <DeviceId pluginId="LocalEmulator" identifier="path=C:\Users\ANAND\.android\avd\Pixel_10_Pro.avd" />

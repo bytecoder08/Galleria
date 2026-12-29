@@ -263,18 +263,31 @@ fun BackupHistoryScreen(
                     .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = if (restoreState.total > 0) {
-                        "Restoring ${restoreState.label} (${restoreState.completed}/${restoreState.total})"
-                    } else {
-                        "Restoring ${restoreState.label}"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (restoreState.total > 0) {
+                            "Restoring ${restoreState.label} (${restoreState.completed}/${restoreState.total})"
+                        } else {
+                            "Restoring ${restoreState.label}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::cancelActiveRestore) {
+                        Text("Cancel")
+                    }
+                }
                 if (restoreState.total > 0) {
+                    // Capture finite value outside the semantics/draw lambda so resetting
+                    // RestoreStatusState to total = 0 cannot evaluate 0f / 0f (NaN).
+                    val restoreFraction = restoreState.progressFraction
                     androidx.compose.material3.LinearProgressIndicator(
-                        progress = { (restoreState.completed.toFloat() / restoreState.total.toFloat()).coerceIn(0f, 1f) },
+                        progress = { restoreFraction },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {

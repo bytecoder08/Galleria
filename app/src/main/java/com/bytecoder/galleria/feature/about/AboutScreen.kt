@@ -13,13 +13,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material3.Card
@@ -52,24 +49,14 @@ fun AboutScreen(onBack: () -> Unit, onAction: (String) -> Unit = {}) {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
-            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pkg.longVersionCode
-            } else {
-                @Suppress("DEPRECATION")
-                pkg.versionCode.toLong()
-            }
-            (pkg.versionName ?: "Unknown") to code
+            (pkg.versionName ?: "Unknown") to pkg.longVersionCode
         }.getOrDefault("Unknown" to 0L)
     }
 
     val rows = listOf(
-        "Privacy Policy" to "How your data is handled",
-        "Terms of Service" to "Terms for using Galleria",
-        "Support" to "Get help or contact us",
         "Website" to "https://galleria.app",
         "Rate Us" to "On Google Play",
         "Share App" to "Tell your friends",
-        "What's new" to "Latest improvements",
         "Licenses" to "Open source libraries",
     )
 
@@ -114,7 +101,7 @@ fun AboutScreen(onBack: () -> Unit, onAction: (String) -> Unit = {}) {
                     Text(
                         "• Smooth photo and video browsing across albums and folders\n" +
                             "• On-device AI Smart Album sorting (ML Kit)\n" +
-                            "• Private Vault with PIN/biometric lock & AES-256-GCM index encryption\n" +
+                            "• Private Vault with Device PIN, Biometric, or Custom PIN lock\n" +
                             "• Optional Google Drive Cloud Backup & Restore (HTTPS/TLS, drive.file)\n" +
                             "• Built-in photo editor, Recycle Bin, Archive, and Favorites\n" +
                             "• Instant search, duplicate finder, and home-screen image widget",
@@ -126,13 +113,9 @@ fun AboutScreen(onBack: () -> Unit, onAction: (String) -> Unit = {}) {
 
             rows.forEach { (title, subtitle) ->
                 val icon = when (title) {
-                    "Privacy Policy" -> Icons.Default.PrivacyTip
-                    "Terms of Service" -> Icons.Default.Description
-                    "Support" -> Icons.Default.ChatBubbleOutline
                     "Website" -> Icons.Default.Language
                     "Rate Us" -> Icons.Default.StarOutline
                     "Share App" -> Icons.Default.Share
-                    "What's new" -> Icons.Default.AutoAwesome
                     "Licenses" -> Icons.Default.Code
                     else -> Icons.Default.Description
                 }

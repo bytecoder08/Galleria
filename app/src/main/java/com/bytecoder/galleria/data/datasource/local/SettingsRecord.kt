@@ -4,4 +4,5 @@ data class SettingsRecord(
     val theme: String,
     val gridDensity: String,
     val newMemoriesNotifications: Boolean,
+    val storagePermissionMode: String? = null,
 )

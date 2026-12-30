@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.cloudbackup
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,7 +87,7 @@ fun CloudBackupScreen(
         if (result.resultCode == Activity.RESULT_OK) {
             viewModel.onAuthorizationResult(result.data)
         } else {
-            Toast.makeText(context, "Google Drive connection cancelled", Toast.LENGTH_SHORT).show()
+            AppToast.show(context, "Google Drive connection cancelled", Toast.LENGTH_SHORT)
         }
     }
 
@@ -97,7 +99,7 @@ fun CloudBackupScreen(
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            AppToast.show(context, message, Toast.LENGTH_SHORT)
         }
     }
 
@@ -385,13 +387,13 @@ fun CloudBackupScreen(
             )
             AppActionRow(
                 title = "Restore all backups",
-                subtitle = "Download all backed-up photos and videos into Galleria Restored/",
+                subtitle = "Download backed-up photos and videos to their original folders",
                 leadingContent = { Icon(Icons.Default.Restore, null, tint = MaterialTheme.colorScheme.primary) },
                 onClick = {
                     if (!account.isConnected) {
-                        Toast.makeText(context, "Connect Google Drive first", Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, "Connect Google Drive first", Toast.LENGTH_SHORT)
                     } else if (summary.photoCount + summary.videoCount == 0) {
-                        Toast.makeText(context, "No completed backups found yet", Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, "No completed backups found yet", Toast.LENGTH_SHORT)
                     } else {
                         showRestoreAllConfirm = true
                     }
@@ -433,7 +435,7 @@ fun CloudBackupScreen(
     if (showRestoreAllConfirm) {
         AppConfirmationDialog(
             title = "Restore all backups?",
-            message = "This will download ${summary.photoCount + summary.videoCount} backed-up file(s) from Google Drive into Pictures/Galleria Restored/ and Movies/Galleria Restored/. Existing original files are NOT overwritten, and albums/thumbnails will refresh automatically after completion.",
+            message = "This will download ${summary.photoCount + summary.videoCount} backed-up file(s) from Google Drive back to their original folders (older backups without folder metadata fall back to Pictures/Galleria Restored/ or Movies/Galleria Restored/). Existing files are NOT overwritten, and albums/thumbnails will refresh automatically after completion.",
             confirmLabel = "Confirm Restore",
             onConfirm = {
                 showRestoreAllConfirm = false

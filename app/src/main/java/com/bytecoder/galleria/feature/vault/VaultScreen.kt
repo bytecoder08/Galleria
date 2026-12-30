@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.vault
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -34,10 +36,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,7 +56,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,10 +73,15 @@ import com.bytecoder.galleria.core.di.AppContainer
 import com.bytecoder.galleria.core.ui.components.AppActionRow
 import com.bytecoder.galleria.core.ui.components.AppMediaTile
 import com.bytecoder.galleria.core.ui.components.AppModalBottomSheet
+import com.bytecoder.galleria.core.ui.components.AppSelectionActionBar
 import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
+import com.bytecoder.galleria.core.ui.components.AppSortOptionsSheet
 import com.bytecoder.galleria.core.ui.components.AppTopBar
+import com.bytecoder.galleria.core.ui.components.SelectionActionItem
+import com.bytecoder.galleria.core.ui.components.SelectionContext
 import com.bytecoder.galleria.data.datasource.local.AppLockPreferencesDataSource
 import com.bytecoder.galleria.domain.model.MediaItem
+import com.bytecoder.galleria.feature.viewer.shareMultipleMediaWithSystemSheet
 import kotlin.math.abs
 
 @androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,7 +101,6 @@ fun VaultScreen(
             appContainer.addMediaToVaultUseCase,
             appContainer.removeMediaFromVaultUseCase,
             appContainer.setMediaStateUseCase,
-            appContainer.mediaClipboard,
         ),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -102,28 +113,62 @@ fun VaultScreen(
     var customAnswerInput by remember { mutableStateOf("") }
 
     var selectedItem by remember { mutableStateOf<MediaItem?>(null) }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var toolbarMoreExpanded by remember { mutableStateOf(false) }
-    val selectionMode = selectedIds.isNotEmpty()
-    BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
-    val selectedMedia = remember(state.media, selectedIds) { state.media.filter { it.id in selectedIds } }
+    val selectionContext = SelectionContext.VAULT
+    val selectionState = appContainer.selectionState
+    val selectedIds = selectionState.idsFor(selectionContext)
+    val toolbarMoreExpanded = selectionState.isMoreExpanded(selectionContext)
+    val selectionMode = selectionState.isSelectionMode(selectionContext)
+    BackHandler(enabled = selectionMode) { selectionState.clear(selectionContext) }
     val context = LocalContext.current
-    var newestFirst by remember { mutableStateOf(true) }
-    val visibleMedia = remember(state.media, mediaFilter, newestFirst) {
-        state.media
-            .filter { (mediaFilter == "Photos" && it.mimeType?.startsWith("image/") == true) || (mediaFilter == "Videos" && it.mimeType?.startsWith("video/") == true) }
-            .let { if (newestFirst) it.sortedByDescending(MediaItem::dateAddedSeconds) else it.sortedBy(MediaItem::dateAddedSeconds) }
+    var vaultColumns by remember { mutableIntStateOf(4) }
+    var sortOrder by remember { mutableStateOf("Newest first") }
+    var showSortSheet by remember { mutableStateOf(false) }
+    val visibleMedia = remember(state.media, mediaFilter, sortOrder) {
+        val filtered = state.media.filter {
+            (mediaFilter == "Photos" && it.mimeType?.startsWith("image/") == true) ||
+                (mediaFilter == "Videos" && it.mimeType?.startsWith("video/") == true)
+        }
+        when (sortOrder) {
+            "Oldest first" -> filtered.sortedBy { it.dateAddedSeconds }
+            "Largest size" -> filtered.sortedByDescending { it.sizeBytes }
+            "Smallest size" -> filtered.sortedBy { it.sizeBytes }
+            "Name (A → Z)" -> filtered.sortedBy { it.displayName.lowercase() }
+            "Name (Z → A)" -> filtered.sortedByDescending { it.displayName.lowercase() }
+            else -> filtered.sortedByDescending { it.dateAddedSeconds }
+        }
     }
+    LaunchedEffect(visibleMedia) {
+        selectionState.pruneTo(selectionContext, visibleMedia.map { it.id }.toSet())
+    }
+    val selectedMedia = remember(visibleMedia, selectedIds) { visibleMedia.filter { it.id in selectedIds } }
+    val permanentDeleteController = com.bytecoder.galleria.core.ui.components.rememberPermanentDeleteController(
+        appContainer = appContainer,
+        onCompleted = { selectionState.clear(selectionContext) },
+    )
 
     Column(Modifier.fillMaxSize()) {
         if (selectionMode) {
             AppSelectionToolbar(
                 selectedCount = selectedIds.size,
-                onCancel = { selectedIds = emptySet() },
+                onCancel = { selectionState.clear(selectionContext) },
                 moreExpanded = toolbarMoreExpanded,
-                onMoreExpandedChange = { toolbarMoreExpanded = it },
-                onSelectAll = { selectedIds = state.media.map { it.id }.toSet() },
-                onClearSelection = { selectedIds = emptySet() },
+                onMoreExpandedChange = { selectionState.setMoreExpanded(selectionContext, it) },
+                onSelectAll = { selectionState.selectAll(selectionContext, visibleMedia.map { it.id }.toSet()) },
+                onClearSelection = { selectionState.clear(selectionContext) },
+                selectAllEnabled = visibleMedia.isNotEmpty(),
+                onDeleteFromDevice = { permanentDeleteController.requestDelete(selectedMedia) },
+                extraActions = listOf(
+                    SelectionActionItem(
+                        label = "Remove from Vault (${selectedIds.size})",
+                        icon = Icons.Default.LockOpen,
+                        onClick = {
+                            val ids = selectedIds
+                            selectionState.clear(selectionContext)
+                            viewModel.removeMedia(ids)
+                            AppToast.show(context, "Removed ${ids.size} item(s) from Vault", Toast.LENGTH_SHORT)
+                        },
+                    ),
+                ),
             )
         } else {
             AppTopBar(
@@ -140,6 +185,14 @@ fun VaultScreen(
             Column(Modifier.weight(1f)) {
                 Text("Your private media", style = MaterialTheme.typography.titleMedium)
                 Text("${state.media.size} protected items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = {
+                vaultColumns = when (vaultColumns) { 3 -> 4; 4 -> 5; else -> 3 }
+            }) {
+                Icon(Icons.Default.GridView, contentDescription = "Change grid view ($vaultColumns columns)")
+            }
+            IconButton(onClick = { showSortSheet = true }) {
+                Icon(Icons.Default.Tune, contentDescription = "Sort vault media")
             }
             Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
@@ -162,10 +215,12 @@ fun VaultScreen(
         ) {
             Text("${visibleMedia.size} ${mediaFilter.lowercase()}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                if (newestFirst) "Date added ↓" else "Date added ↑",
+                if (sortOrder == "Newest first") "Date added ↓" else sortOrder,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 8.dp).clickable { newestFirst = !newestFirst },
+                modifier = Modifier.padding(start = 8.dp).clickable {
+                    sortOrder = if (sortOrder == "Newest first") "Oldest first" else "Newest first"
+                },
             )
         }
         Box(
@@ -216,13 +271,22 @@ fun VaultScreen(
                     },
                     label = "vaultTabSwipeAnimation",
                 ) { currentFilter ->
-                    val tabItems = remember(state.media, currentFilter, newestFirst) {
-                        state.media
-                            .filter { (currentFilter == "Photos" && it.mimeType?.startsWith("image/") == true) || (currentFilter == "Videos" && it.mimeType?.startsWith("video/") == true) }
-                            .let { if (newestFirst) it.sortedByDescending(MediaItem::dateAddedSeconds) else it.sortedBy(MediaItem::dateAddedSeconds) }
+                    val tabItems = remember(state.media, currentFilter, sortOrder) {
+                        val filtered = state.media.filter {
+                            (currentFilter == "Photos" && it.mimeType?.startsWith("image/") == true) ||
+                                (currentFilter == "Videos" && it.mimeType?.startsWith("video/") == true)
+                        }
+                        when (sortOrder) {
+                            "Oldest first" -> filtered.sortedBy { it.dateAddedSeconds }
+                            "Largest size" -> filtered.sortedByDescending { it.sizeBytes }
+                            "Smallest size" -> filtered.sortedBy { it.sizeBytes }
+                            "Name (A → Z)" -> filtered.sortedBy { it.displayName.lowercase() }
+                            "Name (Z → A)" -> filtered.sortedByDescending { it.displayName.lowercase() }
+                            else -> filtered.sortedByDescending { it.dateAddedSeconds }
+                        }
                     }
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
+                        columns = GridCells.Fixed(vaultColumns),
                         contentPadding = PaddingValues(top = 12.dp, bottom = 72.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -236,14 +300,14 @@ fun VaultScreen(
                                 isVideo = item.mimeType?.startsWith("video/") == true,
                                 onClick = {
                                     if (selectionMode) {
-                                        selectedIds = selectedIds.toggle(item.id)
+                                        selectionState.toggle(selectionContext, item.id)
                                     } else {
                                         appContainer.viewerSession.open(tabItems)
                                         onOpenViewer(item)
                                     }
                                 },
                                 onLongClick = {
-                                    selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                                    selectionState.toggle(selectionContext, item.id)
                                 },
                                 modifier = Modifier.aspectRatio(1f),
                             )
@@ -252,51 +316,28 @@ fun VaultScreen(
                 }
             }
 
-            // Google Photos Floating Pill Switcher at Bottom
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp),
-            ) {
-                VaultMediaSwitcher(mediaFilter) { mediaFilter = it }
+            if (!selectionMode) {
+                // Google Photos Floating Pill Switcher at Bottom
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                ) {
+                    VaultMediaSwitcher(mediaFilter) { mediaFilter = it }
+                }
             }
         }
         if (selectionMode) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 4.dp,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = {
-                            viewModel.removeMedia(selectedIds)
-                            selectedIds = emptySet()
-                        },
-                        modifier = Modifier.weight(1f).padding(end = 6.dp),
-                    ) {
-                        Text("Remove from Vault (${selectedIds.size})")
-                    }
-                    Button(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                type = "*/*"
-                                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(selectedMedia.map { it.uri }))
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(intent, "Share selected media"))
-                        },
-                        colors = ButtonDefaults.outlinedButtonColors(),
-                        modifier = Modifier.padding(start = 6.dp),
-                    ) {
-                        Text("Share")
-                    }
-                }
-            }
+            AppSelectionActionBar(
+                shareEnabled = true,
+                archiveEnabled = false,
+                deleteEnabled = true,
+                favoriteEnabled = false,
+                onShare = { shareMultipleMediaWithSystemSheet(context, selectedMedia) },
+                onArchive = {},
+                onDelete = { permanentDeleteController.requestDelete(selectedMedia) },
+                onFavorite = {},
+            )
         }
     }
 
@@ -349,17 +390,17 @@ fun VaultScreen(
             if (draftBiometric && !originalBiometric) {
                 val bioError = checkBiometricError()
                 if (bioError != null) {
-                    Toast.makeText(context, bioError, Toast.LENGTH_LONG).show()
+                    AppToast.show(context, bioError, Toast.LENGTH_LONG)
                     draftBiometric = false
                     return false
                 }
             }
             if (draftDevice && !originalDevice && !isDeviceLockSecure()) {
-                Toast.makeText(
+                AppToast.show(
                     context,
                     "No screen lock PIN, pattern, or password is set on this device.",
                     Toast.LENGTH_LONG,
-                ).show()
+                )
                 draftDevice = false
                 return false
             }
@@ -379,18 +420,18 @@ fun VaultScreen(
                         } else {
                             "Custom PIN and recovery question removed. Device PIN remains active."
                         }
-                        Toast.makeText(context, remainingMsg, Toast.LENGTH_LONG).show()
+                        AppToast.show(context, remainingMsg, Toast.LENGTH_LONG)
                     } else {
-                        Toast.makeText(context, "Vault authentication settings updated.", Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, "Vault authentication settings updated.", Toast.LENGTH_SHORT)
                     }
                     true
                 },
                 onFailure = { error ->
-                    Toast.makeText(
+                    AppToast.show(
                         context,
                         error.message ?: AppLockPreferencesDataSource.MSG_PRIMARY_AUTH_REQUIRED,
                         Toast.LENGTH_LONG,
-                    ).show()
+                    )
                     draftDevice = originalDevice
                     draftCustom = originalCustom
                     draftBiometric = originalBiometric
@@ -405,16 +446,16 @@ fun VaultScreen(
                     if (target) {
                         val bioError = checkBiometricError()
                         if (bioError != null) {
-                            Toast.makeText(context, bioError, Toast.LENGTH_LONG).show()
+                            AppToast.show(context, bioError, Toast.LENGTH_LONG)
                             draftBiometric = false
                             return
                         }
                         if (!draftDevice && !draftCustom) {
-                            Toast.makeText(
+                            AppToast.show(
                                 context,
                                 AppLockPreferencesDataSource.MSG_PRIMARY_AUTH_REQUIRED,
                                 Toast.LENGTH_LONG,
-                            ).show()
+                            )
                             return
                         }
                     }
@@ -423,22 +464,22 @@ fun VaultScreen(
                 AppLockPreferencesDataSource.MODE_DEVICE_SECURITY -> {
                     if (target) {
                         if (!isDeviceLockSecure()) {
-                            Toast.makeText(
+                            AppToast.show(
                                 context,
                                 "Set a device screen lock PIN, pattern, or password in Android Settings first.",
                                 Toast.LENGTH_LONG,
-                            ).show()
+                            )
                             draftDevice = false
                             return
                         }
                         draftDevice = true
                     } else {
                         if (!draftCustom) {
-                            Toast.makeText(
+                            AppToast.show(
                                 context,
                                 AppLockPreferencesDataSource.MSG_ENABLE_CUSTOM_BEFORE_DISABLING_DEVICE,
                                 Toast.LENGTH_LONG,
-                            ).show()
+                            )
                             return
                         }
                         draftDevice = false
@@ -456,11 +497,11 @@ fun VaultScreen(
                         draftCustom = true
                     } else {
                         if (!draftDevice) {
-                            Toast.makeText(
+                            AppToast.show(
                                 context,
                                 AppLockPreferencesDataSource.MSG_PRIMARY_AUTH_REQUIRED,
                                 Toast.LENGTH_LONG,
-                            ).show()
+                            )
                             return
                         }
                         draftCustom = false
@@ -502,11 +543,11 @@ fun VaultScreen(
                     leadingContent = { Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                     onClick = {
                         if (!draftCustom) {
-                            Toast.makeText(
+                            AppToast.show(
                                 context,
                                 "Enable Custom PIN first to configure a security question and recovery answer.",
                                 Toast.LENGTH_SHORT,
-                            ).show()
+                            )
                             return@AppActionRow
                         }
                         commitDraftSettings()
@@ -603,14 +644,22 @@ fun VaultScreen(
     }
 
     if (showAdd) {
-        var addSelectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+        val addContext = SelectionContext.ADD_TO_VAULT
+        val addSelectedIds = selectionState.idsFor(addContext)
+        val addMoreExpanded = selectionState.isMoreExpanded(addContext)
         val candidates = state.mediaIds
         val availableMedia = remember(state.allMedia, candidates) {
             state.allMedia.filter { it.id !in candidates }
         }
+        LaunchedEffect(availableMedia) {
+            selectionState.pruneTo(addContext, availableMedia.map { it.id }.toSet())
+        }
         AppModalBottomSheet(
             title = "Add to Vault",
-            onDismissRequest = { showAdd = false },
+            onDismissRequest = {
+                selectionState.clear(addContext)
+                showAdd = false
+            },
         ) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                 if (availableMedia.isEmpty()) {
@@ -621,6 +670,32 @@ fun VaultScreen(
                         modifier = Modifier.padding(vertical = 16.dp),
                     )
                 } else {
+                    AppSelectionToolbar(
+                        selectedCount = addSelectedIds.size,
+                        moreExpanded = addMoreExpanded,
+                        onMoreExpandedChange = { selectionState.setMoreExpanded(addContext, it) },
+                        onCancel = {
+                            selectionState.clear(addContext)
+                            showAdd = false
+                        },
+                        onSelectAll = { selectionState.selectAll(addContext, availableMedia.map { it.id }.toSet()) },
+                        onClearSelection = { selectionState.clear(addContext) },
+                        selectAllEnabled = availableMedia.isNotEmpty(),
+                        trailingActions = {
+                            TextButton(
+                                enabled = addSelectedIds.isNotEmpty(),
+                                onClick = {
+                                    val ids = addSelectedIds
+                                    selectionState.clear(addContext)
+                                    viewModel.addMedia(ids)
+                                    showAdd = false
+                                    AppToast.show(context, "Added ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT)
+                                },
+                            ) {
+                                Text("Add")
+                            }
+                        },
+                    )
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         contentPadding = PaddingValues(bottom = 12.dp),
@@ -638,23 +713,11 @@ fun VaultScreen(
                                 label = item.displayName,
                                 selected = item.id in addSelectedIds,
                                 isVideo = item.mimeType?.startsWith("video/") == true,
-                                onClick = {
-                                    addSelectedIds = if (item.id in addSelectedIds) addSelectedIds - item.id else addSelectedIds + item.id
-                                },
+                                onClick = { selectionState.toggle(addContext, item.id) },
+                                onLongClick = { selectionState.toggle(addContext, item.id) },
                                 modifier = Modifier.aspectRatio(1f),
                             )
                         }
-                    }
-                    Button(
-                        onClick = {
-                            viewModel.addMedia(addSelectedIds)
-                            showAdd = false
-                            addSelectedIds = emptySet()
-                        },
-                        enabled = addSelectedIds.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    ) {
-                        Text("Add to Vault (${addSelectedIds.size})")
                     }
                 }
             }
@@ -668,11 +731,28 @@ fun VaultScreen(
                 viewModel.removeMedia(item.id)
                 selectedItem = null
             })
+            AppActionRow("Delete permanently", "Permanently delete this file from device", onClick = {
+                selectedItem = null
+                permanentDeleteController.requestDelete(listOf(item))
+            })
+        }
+    }
+
+    if (showSortSheet) {
+        AppModalBottomSheet(
+            title = "Sort",
+            onDismissRequest = { showSortSheet = false },
+        ) {
+            AppSortOptionsSheet(
+                initialSort = sortOrder,
+                onSelected = { selected ->
+                    sortOrder = selected
+                    showSortSheet = false
+                },
+            )
         }
     }
 }
-
-private fun Set<Long>.toggle(id: Long): Set<Long> = if (id in this) this - id else this + id
 
 @Composable
 private fun VaultMediaSwitcher(selected: String, onSelected: (String) -> Unit) {

@@ -119,6 +119,7 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
             groupColumn,
             MediaStore.Files.FileColumns.MEDIA_TYPE,
             MediaStore.Files.FileColumns.MIME_TYPE,
+            MediaStore.MediaColumns.RELATIVE_PATH,
         )
         val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND $groupColumn IS NOT NULL"
         val args = arrayOf(
@@ -127,6 +128,7 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
         )
         val counts = linkedMapOf<String, Int>()
         val covers = linkedMapOf<String, ThumbnailRef>()
+        val paths = linkedMapOf<String, String>()
 
         runCatching {
             contentResolver.query(
@@ -140,6 +142,7 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
                 val groupIndex = cursor.getColumnIndex(groupColumn)
                 val mediaTypeColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
                 val mimeColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                val pathColumn = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
                 if (idColumn >= 0 && groupIndex >= 0) {
                     while (cursor.moveToNext()) {
                         val title = cursor.getString(groupIndex)?.trim().orEmpty()
@@ -150,6 +153,12 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
                             val mediaType = mediaTypeColumn.takeIf { it >= 0 && !cursor.isNull(it) }?.let(cursor::getInt)
                             val mimeType = mimeColumn.takeIf { it >= 0 && !cursor.isNull(it) }?.let(cursor::getString)
                             covers[title] = buildTypedThumbnailRef(id, mediaType, mimeType)
+                        }
+                        if (title !in paths && pathColumn >= 0 && !cursor.isNull(pathColumn)) {
+                            val relPath = cursor.getString(pathColumn)?.replace('\\', '/')?.trim('/').orEmpty()
+                            if (relPath.isNotBlank()) {
+                                paths[title] = relPath
+                            }
                         }
                     }
                 }
@@ -164,6 +173,7 @@ class MediaStoreCollectionDataSource(private val contentResolver: ContentResolve
                     title = title,
                     itemCount = count,
                     thumbnailUri = cover?.uri,
+                    path = paths[title].orEmpty(),
                     thumbnailIsVideo = cover?.isVideo == true,
                 )
             }

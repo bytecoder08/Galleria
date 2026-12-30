@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.cloudbackup
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Delete
@@ -66,7 +67,11 @@ import com.bytecoder.galleria.core.di.AppContainer
 import com.bytecoder.galleria.core.ui.components.AppConfirmationDialog
 import com.bytecoder.galleria.core.ui.components.AppEmptyState
 import com.bytecoder.galleria.core.ui.components.AppFilterChip
+import com.bytecoder.galleria.core.ui.components.AppSelectionActionBar
+import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
 import com.bytecoder.galleria.core.ui.components.AppTopBar
+import com.bytecoder.galleria.core.ui.components.SelectionActionItem
+import com.bytecoder.galleria.core.ui.components.SelectionContext
 import com.bytecoder.galleria.domain.model.BackupRecord
 import com.bytecoder.galleria.domain.model.BackupStatus
 
@@ -91,8 +96,10 @@ fun BackupHistoryScreen(
     val restoreState by viewModel.restoreState.collectAsStateWithLifecycle()
 
     var selectedFilter by remember { mutableStateOf("All") }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var overflowExpanded by remember { mutableStateOf(false) }
+    val selectionContext = SelectionContext.BACKUP_HISTORY
+    val selectionState = appContainer.selectionState
+    val selectedIds = selectionState.idsFor(selectionContext)
+    val overflowExpanded = selectionState.isMoreExpanded(selectionContext)
 
     var pendingCloudTrash by remember { mutableStateOf<BackupRecord?>(null) }
     var pendingLocalRecycle by remember { mutableStateOf<BackupRecord?>(null) }
@@ -100,17 +107,17 @@ fun BackupHistoryScreen(
     var pendingAlbumTrash by remember { mutableStateOf<String?>(null) }
     var pendingBatchAction by remember { mutableStateOf<BatchConfirmAction?>(null) }
 
-    val selectionMode = selectedIds.isNotEmpty()
-    BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
+    val selectionMode = selectionState.isSelectionMode(selectionContext)
+    BackHandler(enabled = selectionMode) { selectionState.clear(selectionContext) }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            AppToast.show(context, message, Toast.LENGTH_SHORT)
         }
     }
 
     LaunchedEffect(selectedFilter) {
-        selectedIds = emptySet()
+        selectionState.clear(selectionContext)
     }
 
     val completedAlbums = remember(history) {
@@ -135,115 +142,81 @@ fun BackupHistoryScreen(
         }
     }
 
+    LaunchedEffect(filtered) {
+        selectionState.pruneTo(selectionContext, filtered.map { it.localMediaId }.toSet())
+    }
+
     val selectedRecords = remember(filtered, selectedIds) {
         filtered.filter { it.localMediaId in selectedIds }
+    }
+    val allCloudBackedUp = remember(selectedRecords) {
+        selectedRecords.isNotEmpty() && selectedRecords.all { it.status == BackupStatus.COMPLETED && !it.driveFileId.isNullOrBlank() }
+    }
+    val allRetryable = remember(selectedRecords) {
+        selectedRecords.isNotEmpty() && selectedRecords.all {
+            it.status == BackupStatus.FAILED || it.status == BackupStatus.PAUSED || it.status == BackupStatus.PENDING
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
         if (selectionMode) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 2.dp,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { selectedIds = emptySet() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel selection")
-                    }
-                    Text(
-                        text = "${selectedIds.size} selected",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f).padding(start = 4.dp),
-                    )
-                    IconButton(
+            AppSelectionToolbar(
+                selectedCount = selectedIds.size,
+                onCancel = { selectionState.clear(selectionContext) },
+                moreExpanded = overflowExpanded,
+                onMoreExpandedChange = { selectionState.setMoreExpanded(selectionContext, it) },
+                onSelectAll = { selectionState.selectAll(selectionContext, filtered.map { it.localMediaId }.toSet()) },
+                onClearSelection = { selectionState.clear(selectionContext) },
+                selectAllEnabled = filtered.isNotEmpty(),
+                extraActions = listOf(
+                    SelectionActionItem(
+                        label = "Restore selected",
+                        icon = Icons.Default.Restore,
+                        enabled = allCloudBackedUp,
                         onClick = {
-                            selectedIds = if (selectedIds.size == filtered.size) {
-                                emptySet()
-                            } else {
-                                filtered.map { it.localMediaId }.toSet()
-                            }
+                            val targets = selectedRecords
+                            selectionState.clear(selectionContext)
+                            viewModel.restoreSelected(targets)
                         },
-                    ) {
-                        Icon(Icons.Default.SelectAll, contentDescription = "Select all")
-                    }
-                    Box {
-                        IconButton(onClick = { overflowExpanded = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Selection actions")
-                        }
-                        DropdownMenu(expanded = overflowExpanded, onDismissRequest = { overflowExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Select all") },
-                                onClick = {
-                                    overflowExpanded = false
-                                    selectedIds = filtered.map { it.localMediaId }.toSet()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Clear selection") },
-                                onClick = { overflowExpanded = false; selectedIds = emptySet() },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Restore selected") },
-                                leadingIcon = { Icon(Icons.Default.Restore, null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    val targets = selectedRecords
-                                    selectedIds = emptySet()
-                                    viewModel.restoreSelected(targets)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Retry selected") },
-                                leadingIcon = { Icon(Icons.Default.Refresh, null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    val targets = selectedRecords
-                                    selectedIds = emptySet()
-                                    viewModel.retrySelected(targets)
-                                },
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Remove from list") },
-                                leadingIcon = { Icon(Icons.Default.DeleteSweep, null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    pendingBatchAction = BatchConfirmAction.REMOVE_FROM_LIST
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Move to Drive Trash") },
-                                leadingIcon = { Icon(Icons.Default.CloudOff, null) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    pendingBatchAction = BatchConfirmAction.TRASH_FROM_CLOUD
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Move to Recycle Bin (local)", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    overflowExpanded = false
-                                    pendingBatchAction = BatchConfirmAction.RECYCLE_LOCAL
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+                    ),
+                    SelectionActionItem(
+                        label = "Retry selected",
+                        icon = Icons.Default.Refresh,
+                        enabled = allRetryable,
+                        onClick = {
+                            val targets = selectedRecords
+                            selectionState.clear(selectionContext)
+                            viewModel.retrySelected(targets)
+                        },
+                    ),
+                    SelectionActionItem(
+                        label = "Remove from list",
+                        icon = Icons.Default.DeleteSweep,
+                        enabled = selectedRecords.isNotEmpty(),
+                        onClick = { pendingBatchAction = BatchConfirmAction.REMOVE_FROM_LIST },
+                    ),
+                    SelectionActionItem(
+                        label = "Move to Drive Trash",
+                        icon = Icons.Default.CloudOff,
+                        enabled = allCloudBackedUp,
+                        onClick = { pendingBatchAction = BatchConfirmAction.TRASH_FROM_CLOUD },
+                    ),
+                    SelectionActionItem(
+                        label = "Move to Recycle Bin (local)",
+                        icon = Icons.Default.Delete,
+                        isDestructive = true,
+                        enabled = selectedRecords.isNotEmpty(),
+                        onClick = { pendingBatchAction = BatchConfirmAction.RECYCLE_LOCAL },
+                    ),
+                ),
+            )
         } else {
             AppTopBar(
                 title = "Backup history",
                 onBack = onBack,
                 actions = {
                     if (selectedFilter != "Albums" && filtered.isNotEmpty()) {
-                        IconButton(onClick = { selectedIds = filtered.map { it.localMediaId }.toSet() }) {
+                        IconButton(onClick = { selectionState.selectAll(selectionContext, filtered.map { it.localMediaId }.toSet()) }) {
                             Icon(Icons.Default.SelectAll, contentDescription = "Select all")
                         }
                     }
@@ -354,11 +327,7 @@ fun BackupHistoryScreen(
                         selectionMode = selectionMode,
                         selected = isSelected,
                         onToggleSelect = {
-                            selectedIds = if (isSelected) {
-                                selectedIds - record.localMediaId
-                            } else {
-                                selectedIds + record.localMediaId
-                            }
+                            selectionState.toggle(selectionContext, record.localMediaId)
                         },
                         onRestore = { viewModel.restoreSingle(record) },
                         onRetry = { viewModel.retrySelected(listOf(record)) },
@@ -371,40 +340,16 @@ fun BackupHistoryScreen(
         }
 
         if (selectionMode) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding(),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 4.dp,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BatchActionButton(Icons.Default.DeleteSweep, "Remove") {
-                        pendingBatchAction = BatchConfirmAction.REMOVE_FROM_LIST
-                    }
-                    BatchActionButton(Icons.Default.CloudOff, "Drive Trash") {
-                        pendingBatchAction = BatchConfirmAction.TRASH_FROM_CLOUD
-                    }
-                    BatchActionButton(
-                        icon = Icons.Default.Delete,
-                        label = "Recycle Bin",
-                        tint = MaterialTheme.colorScheme.error,
-                    ) {
-                        pendingBatchAction = BatchConfirmAction.RECYCLE_LOCAL
-                    }
-                    BatchActionButton(Icons.Default.Restore, "Restore") {
-                        val targets = selectedRecords
-                        selectedIds = emptySet()
-                        viewModel.restoreSelected(targets)
-                    }
-                }
-            }
+            AppSelectionActionBar(
+                shareEnabled = false,
+                archiveEnabled = false,
+                deleteEnabled = false,
+                favoriteEnabled = false,
+                onShare = {},
+                onArchive = {},
+                onDelete = {},
+                onFavorite = {},
+            )
         }
     }
 
@@ -479,7 +424,7 @@ fun BackupHistoryScreen(
                 onConfirm = {
                     val targets = selectedRecords
                     pendingBatchAction = null
-                    selectedIds = emptySet()
+                    selectionState.clear(selectionContext)
                     viewModel.removeSelectedFromList(targets)
                 },
                 onDismiss = { pendingBatchAction = null },
@@ -491,7 +436,7 @@ fun BackupHistoryScreen(
                 onConfirm = {
                     val targets = selectedRecords
                     pendingBatchAction = null
-                    selectedIds = emptySet()
+                    selectionState.clear(selectionContext)
                     viewModel.moveSelectedToCloudTrash(targets)
                 },
                 onDismiss = { pendingBatchAction = null },
@@ -503,31 +448,12 @@ fun BackupHistoryScreen(
                 onConfirm = {
                     val targets = selectedRecords
                     pendingBatchAction = null
-                    selectedIds = emptySet()
+                    selectionState.clear(selectionContext)
                     viewModel.moveSelectedToLocalRecycleBin(targets)
                 },
                 onDismiss = { pendingBatchAction = null },
             )
         }
-    }
-}
-
-@Composable
-private fun BatchActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Icon(icon, contentDescription = label, tint = tint)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
     }
 }
 

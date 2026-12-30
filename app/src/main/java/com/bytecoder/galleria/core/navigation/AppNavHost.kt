@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.core.navigation
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -58,19 +60,14 @@ import com.bytecoder.galleria.feature.albums.AlbumDetailScreen
 import com.bytecoder.galleria.feature.albums.AlbumsScreen
 import com.bytecoder.galleria.feature.albums.component.CreateAlbumSheet
 import com.bytecoder.galleria.feature.archived.ArchivedScreen
-import com.bytecoder.galleria.feature.camera.CameraScreen
 import com.bytecoder.galleria.feature.downloads.DownloadsScreen
 import com.bytecoder.galleria.feature.empty.EmptyGalleryScreen
 import com.bytecoder.galleria.feature.favourite.FavouriteScreen
-import com.bytecoder.galleria.feature.library.LibraryCollectionScreen
-import com.bytecoder.galleria.feature.memories.MemoriesScreen
 import com.bytecoder.galleria.feature.more.MoreDetailScreen
 import com.bytecoder.galleria.feature.more.MoreScreen
 import com.bytecoder.galleria.feature.more.whatsnew.WhatsNewScreen
 import com.bytecoder.galleria.feature.onboarding.OnboardingScreen
-import com.bytecoder.galleria.feature.people.PeopleScreen
 import com.bytecoder.galleria.feature.permissions.PermissionScreen
-import com.bytecoder.galleria.feature.places.PlacesScreen
 import com.bytecoder.galleria.feature.recent.RecentRoute
 import com.bytecoder.galleria.feature.recyclebin.RecycleBinScreen
 import com.bytecoder.galleria.feature.search.SearchRoute
@@ -90,7 +87,6 @@ import com.bytecoder.galleria.feature.viewer.ViewerRoute
 import com.bytecoder.galleria.feature.viewer.ViewerViewModel
 import com.bytecoder.galleria.feature.viewer.ViewerViewModelFactory
 import com.bytecoder.galleria.feature.viewer.WallpaperScreen
-import com.bytecoder.galleria.feature.whatsapp.WhatsAppScreen
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
@@ -102,15 +98,13 @@ private const val VIEWER_ROUTE = "viewer/{mediaId}"
 private const val SETTINGS_ROUTE = "settings"
 private const val VAULT_ROUTE = "vault"
 private const val ONBOARDING_ROUTE = "onboarding"
-private const val LIBRARY_ROUTE = "library/{title}"
+private const val MORE_SECTION_ROUTE = "more/{title}"
 private const val ALBUM_DETAIL_ROUTE = "album/{name}"
 private const val SPLASH_ROUTE = "splash"
 private const val PERMISSION_ROUTE = "onboarding/permission"
 private const val EMPTY_ROUTE = "empty"
 private const val APP_LOCK_ROUTE = "app/lock"
 private const val APP_UNLOCK_ROUTE = "app/unlock"
-private const val CAMERA_ROUTE = "collection/camera"
-private const val WHATSAPP_ROUTE = "collection/whatsapp"
 private const val WIDGET_SETTINGS_ROUTE = "settings/widgets"
 private const val CLOUD_BACKUP_ROUTE = "settings/cloud_backup"
 private const val BACKUP_HISTORY_ROUTE = "settings/cloud_backup/history"
@@ -206,6 +200,7 @@ fun AppNavHost(appContainer: AppContainer) {
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route ?: RECENT_ROUTE
     var selectionModeActive by remember { mutableStateOf(false) }
     LaunchedEffect(currentRoute) {
+        appContainer.selectionState.clear()
         if (currentRoute != RECENT_ROUTE) selectionModeActive = false
     }
     val showBottomBar = currentRoute in mainTabRoutes && !selectionModeActive
@@ -445,7 +440,7 @@ fun AppNavHost(appContainer: AppContainer) {
                 MoreScreen(
                     appContainer = appContainer,
                     profile = profile,
-                    onOpenLibrary = { title -> navController.navigate("library/${Uri.encode(title)}") },
+                    onOpenSection = { title -> navController.navigate("more/${Uri.encode(title)}") },
                     onOpenVault = {
                         if (appContainer.appLockRepository.hasPrimaryAuthMode()) {
                             navController.navigate(APP_UNLOCK_ROUTE)
@@ -499,6 +494,11 @@ fun AppNavHost(appContainer: AppContainer) {
                         selectedMediaId = activeId
                         selectedMediaIds = setOf(activeId)
                         activeSheet = AppSheet.AddTo
+                    },
+                    onAddToAlbum = { activeId ->
+                        selectedMediaId = activeId
+                        selectedMediaIds = setOf(activeId)
+                        activeSheet = AppSheet.AddToAlbum
                     },
                 )
             }
@@ -559,17 +559,18 @@ fun AppNavHost(appContainer: AppContainer) {
                     },
                 )
             }
-            composable(LIBRARY_ROUTE) { entry ->
+            composable(MORE_SECTION_ROUTE) { entry ->
                 val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                val onBack: () -> Unit = { navController.popBackStack() }
+                val onOpenViewer: (MediaItem) -> Unit = { media ->
+                    selectedMediaId = media.id
+                    navController.navigate("viewer/${media.id}")
+                }
                 when (title) {
-                    "Favorites" -> FavouriteScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
-                    "Archived" -> ArchivedScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
-                    "Recycle Bin" -> RecycleBinScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
-                    "Memories" -> MemoriesScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
-                    "People" -> PeopleScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
-                    "Places" -> PlacesScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
-                    "Downloads" -> DownloadsScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
-                    else -> LibraryCollectionScreen(appContainer, title, onBack = { navController.popBackStack() }, onOpenViewer = { media -> selectedMediaId = media.id; navController.navigate("viewer/${media.id}") })
+                    "Favorites" -> FavouriteScreen(appContainer, onBack, onOpenViewer)
+                    "Downloads" -> DownloadsScreen(appContainer, onBack, onOpenViewer)
+                    "Archived" -> ArchivedScreen(appContainer, onBack, onOpenViewer)
+                    "Recycle Bin" -> RecycleBinScreen(appContainer, onBack, onOpenViewer)
                 }
             }
             composable(ALBUM_DETAIL_ROUTE) { entry ->
@@ -589,18 +590,6 @@ fun AppNavHost(appContainer: AppContainer) {
                 )
             }
             composable(EMPTY_ROUTE) { EmptyGalleryScreen(onBack = { navController.popBackStack() }) }
-            composable(CAMERA_ROUTE) {
-                CameraScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media ->
-                    selectedMediaId = media.id
-                    navController.navigate("viewer/${media.id}")
-                })
-            }
-            composable(WHATSAPP_ROUTE) {
-                WhatsAppScreen(appContainer, onBack = { navController.popBackStack() }, onOpenViewer = { media ->
-                    selectedMediaId = media.id
-                    navController.navigate("viewer/${media.id}")
-                })
-            }
             composable(WIDGET_SETTINGS_ROUTE) { WidgetSettingsScreen(onBack = { navController.popBackStack() }) }
             composable(CLOUD_BACKUP_ROUTE) {
                 val cameFromOnboarding = remember(navController.currentBackStackEntry) {
@@ -755,20 +744,6 @@ fun AppNavHost(appContainer: AppContainer) {
                             actionViewModel.onEvent(ViewerEvent.MoveToRecycleBin)
                             activeSheet = null
                         },
-                        onCopy = {
-                            actionViewModel.uiState.value.item?.let { item ->
-                                appContainer.mediaClipboard.copy(item.uri)
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                            }
-                            activeSheet = null
-                        },
-                        onCut = {
-                            actionViewModel.uiState.value.item?.let { item ->
-                                appContainer.mediaClipboard.cut(item.uri)
-                                Toast.makeText(context, "Ready to move", Toast.LENGTH_SHORT).show()
-                            }
-                            activeSheet = null
-                        },
                     )
                 }
                 AppSheet.MediaDetails -> {
@@ -852,7 +827,7 @@ fun AppNavHost(appContainer: AppContainer) {
                                 activeSheet = null
                                 navScope.launch {
                                     ids.forEach { id -> appContainer.addMediaToVaultUseCase(id) }
-                                    Toast.makeText(context, "Moved to Vault", Toast.LENGTH_SHORT).show()
+                                    AppToast.show(context, "Moved to Vault", Toast.LENGTH_SHORT)
                                     if (isViewerRoute) {
                                         navController.popBackStack()
                                     }
@@ -918,10 +893,10 @@ private fun openAboutAction(context: android.content.Context, action: String) {
                 Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}")),
             )
         }
-        "Licenses" -> Toast.makeText(
+        "Licenses" -> AppToast.show(
             context,
             "Built with Jetpack Compose, Material 3, Coil, Media3, Room, WorkManager, Play Services Auth, and ML Kit.",
             Toast.LENGTH_LONG,
-        ).show()
+        )
     }
 }

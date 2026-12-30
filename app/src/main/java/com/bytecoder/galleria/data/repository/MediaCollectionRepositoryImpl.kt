@@ -6,8 +6,11 @@ import com.bytecoder.galleria.data.datasource.local.MediaCollectionRecord
 import com.bytecoder.galleria.data.datasource.local.MediaStoreCollectionDataSource
 import com.bytecoder.galleria.data.mapper.MediaCollectionMapper
 import com.bytecoder.galleria.domain.model.MediaCollection
+import com.bytecoder.galleria.domain.model.MediaState
 import com.bytecoder.galleria.domain.repository.MediaCollectionRepository
 import com.bytecoder.galleria.domain.repository.MediaRepository
+import com.bytecoder.galleria.domain.repository.MediaStateRepository
+import com.bytecoder.galleria.domain.repository.VaultRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 
@@ -24,29 +28,66 @@ class MediaCollectionRepositoryImpl(
     private val customAlbums: CustomAlbumPreferencesDataSource,
     private val membershipDataSource: AlbumMembershipPreferencesDataSource,
     mediaRepository: MediaRepository,
+    mediaStateRepository: MediaStateRepository? = null,
+    vaultRepository: VaultRepository? = null,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : MediaCollectionRepository {
+    private val statesFlow = mediaStateRepository?.observeStates() ?: flowOf(emptyMap())
+    private val vaultFlow = vaultRepository?.observeMediaIds() ?: flowOf(emptySet())
+
     private val sharedAlbums: Flow<List<MediaCollection>> =
         combine(
-            dataSource.observeAlbums(),
-            customAlbums.albums,
-            membershipDataSource.memberships,
-            mediaRepository.observeRecentMedia(),
-        ) { records, customNames, memberships, media ->
-            val albumCollections = records.map { mapper.toDomain(it, "album") }
+            combine(
+                dataSource.observeAlbums(),
+                customAlbums.albums,
+                membershipDataSource.memberships,
+                mediaRepository.observeRecentMedia(),
+            ) { records, customNames, memberships, media ->
+                AlbumSourceData(records, customNames, memberships, media)
+            },
+            statesFlow,
+            vaultFlow,
+        ) { source, states, vaultIds ->
+            val hidden = states[MediaState.ARCHIVED.name.lowercase()].orEmpty() +
+                states[MediaState.RECYCLE_BIN.name.lowercase()].orEmpty() +
+                vaultIds
+            val visibleMedia = source.media.filterNot { it.id in hidden }
+            val visibleByAlbum = visibleMedia
+                .filter { !it.collectionName.isNullOrBlank() }
+                .groupBy { it.collectionName!!.trim().lowercase() }
 
-            val customCollections = customNames.map { name ->
-                val ids = memberships[name.lowercase()].orEmpty()
-                val cover = media.firstOrNull { it.id in ids }?.uri
+            val albumCollections = source.records.map { record ->
+                val visibleItems = visibleByAlbum[record.title.trim().lowercase()].orEmpty()
+                val cover = visibleItems.firstOrNull()
                 mapper.toDomain(
-                    MediaCollectionRecord(id = "custom:${name.lowercase()}", title = name, itemCount = ids.size, thumbnailUri = cover),
+                    record.copy(
+                        itemCount = visibleItems.size,
+                        thumbnailUri = cover?.uri,
+                        thumbnailIsVideo = cover?.mimeType?.startsWith("video/") == true,
+                    ),
                     "album",
                 )
             }
 
-            val memories = media.take(30)
-            val people = media.filter { it.height > 0 && it.height >= it.width }
-            val places = media.filter { it.mimeType?.startsWith("image/") == true }
+            val customCollections = source.customNames.map { name ->
+                val ids = source.memberships[name.lowercase()].orEmpty()
+                val visibleCustomItems = visibleMedia.filter { it.id in ids }
+                val cover = visibleCustomItems.firstOrNull()
+                mapper.toDomain(
+                    MediaCollectionRecord(
+                        id = "custom:${name.lowercase()}",
+                        title = name,
+                        itemCount = visibleCustomItems.size,
+                        thumbnailUri = cover?.uri,
+                        thumbnailIsVideo = cover?.mimeType?.startsWith("video/") == true,
+                    ),
+                    "album",
+                )
+            }
+
+            val memories = visibleMedia.take(30)
+            val people = visibleMedia.filter { it.height > 0 && it.height >= it.width }
+            val places = visibleMedia.filter { it.mimeType?.startsWith("image/") == true }
 
             val smartCollections = listOf(
                 MediaCollection("ai:memories", "Memories", "Revisit special moments", memories.size, memories.firstOrNull()?.uri),
@@ -62,6 +103,13 @@ class MediaCollectionRepositoryImpl(
                 started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000L),
                 replay = 1,
             )
+
+    private data class AlbumSourceData(
+        val records: List<MediaCollectionRecord>,
+        val customNames: List<String>,
+        val memberships: Map<String, Set<Long>>,
+        val media: List<com.bytecoder.galleria.domain.model.MediaItem>,
+    )
 
     override fun observeAlbums(): Flow<List<MediaCollection>> = sharedAlbums
 

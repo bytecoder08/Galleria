@@ -2,7 +2,6 @@ package com.bytecoder.galleria.feature.recent
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.bytecoder.galleria.core.clipboard.MediaClipboard
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.repository.ListDisplayPreferencesRepository
 import com.bytecoder.galleria.domain.usecase.GetRecentMediaUseCase
@@ -19,7 +18,6 @@ class RecentViewModel(
     private val getRecentMediaUseCase: GetRecentMediaUseCase,
     private val displayPreferences: ListDisplayPreferencesRepository,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(RecentUiState(isLoading = true))
     val uiState: StateFlow<RecentUiState> = _uiState.asStateFlow()
@@ -50,12 +48,6 @@ class RecentViewModel(
                         setMediaStateUseCase?.invoke(id, event.state, true)
                     }
                 }
-            }
-            is RecentEvent.CopyToClipboard -> {
-                mediaClipboard?.copy(event.uris)
-            }
-            is RecentEvent.CutToClipboard -> {
-                mediaClipboard?.cut(event.uris)
             }
         }
     }

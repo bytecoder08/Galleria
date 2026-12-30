@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.viewer
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -23,7 +25,7 @@ fun shareMediaWithSystemSheet(context: Context, item: MediaItem) {
         }
         context.startActivity(chooser)
     }.onFailure {
-        Toast.makeText(context, "Unable to open share menu", Toast.LENGTH_SHORT).show()
+        AppToast.show(context, "Unable to open share menu", Toast.LENGTH_SHORT)
     }
 }
 
@@ -61,7 +63,7 @@ fun shareMultipleMediaWithSystemSheet(context: Context, items: List<MediaItem>) 
         }
         context.startActivity(chooser)
     }.onFailure {
-        Toast.makeText(context, "Unable to open share menu", Toast.LENGTH_SHORT).show()
+        AppToast.show(context, "Unable to open share menu", Toast.LENGTH_SHORT)
     }
 }
 
@@ -81,6 +83,6 @@ fun useMediaAsWithSystemChooser(context: Context, item: MediaItem) {
         }
         context.startActivity(chooser)
     }.onFailure {
-        Toast.makeText(context, "No compatible app found", Toast.LENGTH_SHORT).show()
+        AppToast.show(context, "No compatible app found", Toast.LENGTH_SHORT)
     }
 }

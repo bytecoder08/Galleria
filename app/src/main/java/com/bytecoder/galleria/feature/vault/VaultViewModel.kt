@@ -1,10 +1,8 @@
 package com.bytecoder.galleria.feature.vault
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.bytecoder.galleria.core.clipboard.MediaClipboard
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaState
 import com.bytecoder.galleria.domain.usecase.AddMediaToVaultUseCase
@@ -33,7 +31,6 @@ class VaultViewModel(
     private val addMediaToVault: AddMediaToVaultUseCase,
     private val removeMediaFromVault: RemoveMediaFromVaultUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
 ) : ViewModel() {
     val uiState: StateFlow<VaultUiState> = combine(
         observeVaultMedia(),
@@ -63,14 +60,6 @@ class VaultViewModel(
             ids.forEach { id -> setMediaStateUseCase?.invoke(id, state, true) }
         }
     }
-
-    fun copyToClipboard(uris: List<Uri>) {
-        mediaClipboard?.copy(uris)
-    }
-
-    fun cutToClipboard(uris: List<Uri>) {
-        mediaClipboard?.cut(uris)
-    }
 }
 
 class VaultViewModelFactory(
@@ -80,7 +69,6 @@ class VaultViewModelFactory(
     private val addMediaToVault: AddMediaToVaultUseCase,
     private val removeMediaFromVault: RemoveMediaFromVaultUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = VaultViewModel(
@@ -90,6 +78,5 @@ class VaultViewModelFactory(
         addMediaToVault,
         removeMediaFromVault,
         setMediaStateUseCase,
-        mediaClipboard,
     ) as T
 }

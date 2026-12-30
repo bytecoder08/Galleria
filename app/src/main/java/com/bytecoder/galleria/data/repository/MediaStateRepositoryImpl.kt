@@ -17,8 +17,14 @@ class MediaStateRepositoryImpl(
         mediaRepository.observeRecentMedia(),
         stateDataSource.states,
     ) { media, states ->
+        val archivedIds = states[MediaState.ARCHIVED.name.lowercase()].orEmpty()
+        val recycledIds = states[MediaState.RECYCLE_BIN.name.lowercase()].orEmpty()
         val ids = states[state.name.lowercase()].orEmpty()
-        media.filter { it.id in ids }
+        when (state) {
+            MediaState.FAVORITE -> media.filter { it.id in ids && it.id !in archivedIds && it.id !in recycledIds }
+            MediaState.ARCHIVED -> media.filter { it.id in ids && it.id !in recycledIds }
+            MediaState.RECYCLE_BIN -> media.filter { it.id in ids }
+        }
     }.distinctUntilChanged()
 
     override fun observeStates(): Flow<Map<String, Set<Long>>> = stateDataSource.states

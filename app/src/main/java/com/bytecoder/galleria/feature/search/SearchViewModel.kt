@@ -1,10 +1,8 @@
 package com.bytecoder.galleria.feature.search
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.bytecoder.galleria.core.clipboard.MediaClipboard
 import com.bytecoder.galleria.domain.model.MediaCollection
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaState
@@ -31,7 +29,6 @@ class SearchViewModel(
     private val clearRecentSearches: ClearRecentSearchesUseCase,
     private val getAlbums: GetAlbumsUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
@@ -56,14 +53,6 @@ class SearchViewModel(
         viewModelScope.launch {
             ids.forEach { id -> setMediaStateUseCase?.invoke(id, state, true) }
         }
-    }
-
-    fun copyToClipboard(uris: List<Uri>) {
-        mediaClipboard?.copy(uris)
-    }
-
-    fun cutToClipboard(uris: List<Uri>) {
-        mediaClipboard?.cut(uris)
     }
 
     fun onEvent(event: SearchEvent) {
@@ -146,10 +135,9 @@ class SearchViewModelFactory(
     private val clearRecentSearches: ClearRecentSearchesUseCase,
     private val getAlbums: GetAlbumsUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = SearchViewModel(
-        searchMedia, getRecentSearches, saveRecentSearch, removeRecentSearch, clearRecentSearches, getAlbums, setMediaStateUseCase, mediaClipboard
+        searchMedia, getRecentSearches, saveRecentSearch, removeRecentSearch, clearRecentSearches, getAlbums, setMediaStateUseCase
     ) as T
 }

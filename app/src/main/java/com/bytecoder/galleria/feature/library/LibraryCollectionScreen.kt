@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.library
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
@@ -26,12 +28,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.HeartBroken
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +59,9 @@ import com.bytecoder.galleria.core.ui.components.AppModalBottomSheet
 import com.bytecoder.galleria.core.ui.components.AppSelectionActionBar
 import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
 import com.bytecoder.galleria.core.ui.components.AppTopBar
+import com.bytecoder.galleria.core.ui.components.SelectionActionItem
+import com.bytecoder.galleria.core.ui.components.SelectionContext
+import com.bytecoder.galleria.core.ui.components.formatFavoriteToastMessage
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaState
 import com.bytecoder.galleria.feature.library.component.LibrarySectionHeader
@@ -83,7 +89,6 @@ fun LibraryCollectionScreen(
                 title = title,
                 getCollectionMedia = appContainer.getCollectionMediaUseCase,
                 setMediaStateUseCase = appContainer.setMediaStateUseCase,
-                mediaClipboard = appContainer.mediaClipboard,
             ),
         )
     } else null
@@ -105,90 +110,113 @@ fun LibraryCollectionScreen(
     var confirmPermanentDelete by remember { mutableStateOf(false) }
     var confirmPermanentDeleteSelected by remember { mutableStateOf(false) }
     var confirmEmptyRecycleBin by remember { mutableStateOf(false) }
-    var pendingDeleteIds by remember { mutableStateOf<List<Long>>(emptyList()) }
-    val deleteRequestLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && pendingDeleteIds.isNotEmpty()) {
-            viewModel?.clearRecycleBinStates(pendingDeleteIds)
-            pendingDeleteIds = emptyList()
-        } else {
-            pendingDeleteIds = emptyList()
-        }
+    val selectionContext = when (title) {
+        "Favorites", "Favourites" -> SelectionContext.FAVORITES
+        "Archived" -> SelectionContext.ARCHIVED
+        "Recycle Bin" -> SelectionContext.RECYCLE_BIN
+        else -> SelectionContext.LIBRARY_COLLECTION
     }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var toolbarMoreExpanded by remember { mutableStateOf(false) }
-    val selectionMode = selectedIds.isNotEmpty()
+    val selectionState = appContainer.selectionState
+    val selectedIds = selectionState.idsFor(selectionContext)
+    val toolbarMoreExpanded = selectionState.isMoreExpanded(selectionContext)
+    val selectionMode = selectionState.isSelectionMode(selectionContext)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(selectionMode) { if (!selectionMode) { toolbarMoreExpanded = false } }
-    BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
+    BackHandler(enabled = selectionMode) { selectionState.clear(selectionContext) }
     val mediaItems: List<MediaItem> = when (title) {
         "Favorites", "Archived", "Recycle Bin" -> backendState?.media.orEmpty()
         "Downloads", "Memories", "People", "Places" -> collectionState?.media.orEmpty()
         else -> emptyList()
     }
-    val selectedMedia = mediaItems.filter { it.id in selectedIds }
-    val items = mediaItems.filter { item ->
-        when (selectedFilter) {
-            "Photos", "Images" -> item.mimeType?.startsWith("image/") == true
-            "Videos" -> item.mimeType?.startsWith("video/") == true
-            "Other" -> item.mimeType?.startsWith("image/") != true && item.mimeType?.startsWith("video/") != true
-            else -> true
+    val items = remember(mediaItems, selectedFilter) {
+        mediaItems.filter { item ->
+            when (selectedFilter) {
+                "Photos", "Images" -> item.mimeType?.startsWith("image/") == true
+                "Videos" -> item.mimeType?.startsWith("video/") == true
+                "Other" -> item.mimeType?.startsWith("image/") != true && item.mimeType?.startsWith("video/") != true
+                else -> true
+            }
         }
     }
+    LaunchedEffect(items) {
+        selectionState.pruneTo(selectionContext, items.map { it.id }.toSet())
+    }
+    val selectedMedia = remember(items, selectedIds) { items.filter { it.id in selectedIds } }
+    val favoriteIds by appContainer.favoriteMediaIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val allSelectedFavorite = selectedIds.isNotEmpty() && selectedIds.all { it in favoriteIds }
     val filters = when (title) {
         "Downloads" -> listOf("All", "Images", "Videos", "Other")
         else -> listOf("All", "Photos", "Videos")
     }
+    val isRecycleBin = title == "Recycle Bin"
+    val isArchived = title == "Archived"
+    val extraActions = when {
+        isRecycleBin -> listOf(
+            SelectionActionItem(
+                label = "Restore (${selectedIds.size})",
+                icon = Icons.Default.Restore,
+                onClick = {
+                    val ids = selectedIds
+                    selectionState.clear(selectionContext)
+                    ids.forEach { id -> viewModel?.restore(id) }
+                    AppToast.show(context, "Restored ${ids.size} item(s)", Toast.LENGTH_SHORT)
+                },
+            ),
+            SelectionActionItem(
+                label = "Delete permanently (${selectedIds.size})",
+                icon = Icons.Default.DeleteForever,
+                isDestructive = true,
+                onClick = { confirmPermanentDeleteSelected = true },
+            ),
+        )
+        else -> emptyList()
+    }
 
+    val permanentDeleteController = com.bytecoder.galleria.core.ui.components.rememberPermanentDeleteController(
+        appContainer = appContainer,
+        onCompleted = { selectionState.clear(selectionContext) },
+    )
+    val moveToFolderController = com.bytecoder.galleria.core.ui.components.rememberMoveToFolderController(
+        appContainer = appContainer,
+        onCompleted = { selectionState.clear(selectionContext) },
+    )
     Column(Modifier.fillMaxSize()) {
         if (selectionMode) {
-            val isRecycleBin = title == "Recycle Bin"
             AppSelectionToolbar(
                 selectedCount = selectedIds.size,
-                onCancel = { selectedIds = emptySet() },
+                onCancel = { selectionState.clear(selectionContext) },
                 moreExpanded = toolbarMoreExpanded,
-                onMoreExpandedChange = { toolbarMoreExpanded = it },
-                onSelectAll = { selectedIds = mediaItems.map { it.id }.toSet() },
-                onClearSelection = { selectedIds = emptySet() },
-                onCopy = if (isRecycleBin) null else {
-                    {
-                        val uris = selectedMedia.map { it.uri }
-                        collectionViewModel?.copyToClipboard(uris)
-                        Toast.makeText(context, "Copied ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
-                        selectedIds = emptySet()
-                    }
-                },
-                onMove = if (isRecycleBin) null else {
-                    {
-                        val uris = selectedMedia.map { it.uri }
-                        collectionViewModel?.cutToClipboard(uris)
-                        Toast.makeText(context, "Cut ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
-                        selectedIds = emptySet()
-                    }
-                },
-                onAddToAlbum = if (isRecycleBin) null else {
+                onMoreExpandedChange = { selectionState.setMoreExpanded(selectionContext, it) },
+                onSelectAll = { selectionState.selectAll(selectionContext, items.map { it.id }.toSet()) },
+                onClearSelection = { selectionState.clear(selectionContext) },
+                selectAllEnabled = items.isNotEmpty(),
+                onAddToAlbum = if (isRecycleBin || isArchived) null else {
                     {
                         val ids = selectedIds
-                        selectedIds = emptySet()
+                        selectionState.clear(selectionContext)
                         onAddSelectedToAlbum(ids)
                     }
+                },
+                onMoveToFolder = if (isRecycleBin || isArchived) null else {
+                    { moveToFolderController.requestMove(selectedMedia) }
+                },
+                onDeleteFromDevice = if (isRecycleBin) null else {
+                    { permanentDeleteController.requestDelete(selectedMedia) }
                 },
                 onMoveToVault = if (isRecycleBin) null else {
                     {
                         val ids = selectedIds
-                        selectedIds = emptySet()
+                        selectionState.clear(selectionContext)
                         scope.launch {
                             ids.forEach { id -> appContainer.addMediaToVaultUseCase(id) }
-                            Toast.makeText(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT).show()
+                            AppToast.show(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT)
                         }
                     }
                 },
                 onBackUp = if (isRecycleBin) null else {
                     {
                         val itemsToBackUp = selectedMedia
-                        selectedIds = emptySet()
+                        selectionState.clear(selectionContext)
                         com.bytecoder.galleria.feature.cloudbackup.queueMediaBackupWithFeedback(
                             context = context,
                             scope = scope,
@@ -197,6 +225,7 @@ fun LibraryCollectionScreen(
                         )
                     }
                 },
+                extraActions = extraActions,
             )
         } else {
             AppTopBar(
@@ -287,7 +316,7 @@ fun LibraryCollectionScreen(
                         selected = item.id in selectedIds,
                         onClick = {
                             if (selectionMode) {
-                                selectedIds = selectedIds.toggle(item.id)
+                                selectionState.toggle(selectionContext, item.id)
                             } else if (title == "Recycle Bin") {
                                 selectedRecycleItem = item
                             } else {
@@ -296,7 +325,7 @@ fun LibraryCollectionScreen(
                             }
                         },
                         onLongClick = {
-                            selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                            selectionState.toggle(selectionContext, item.id)
                         },
                         modifier = Modifier.padding(1.dp).aspectRatio(if (title == "People" || title == "Places") 1f else 0.78f),
                     )
@@ -304,118 +333,58 @@ fun LibraryCollectionScreen(
             }
         }
         if (selectionMode) {
-            if (title == "Recycle Bin") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 4.dp,
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            onClick = {
-                                selectedIds.forEach { id -> viewModel?.restore(id) }
-                                selectedIds = emptySet()
-                            },
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        ) {
-                            Text("Restore (${selectedIds.size})")
+            AppSelectionActionBar(
+                shareEnabled = !isRecycleBin,
+                archiveEnabled = !isRecycleBin,
+                deleteEnabled = !isRecycleBin,
+                favoriteEnabled = !isRecycleBin && !isArchived,
+                isFavorite = allSelectedFavorite,
+                isArchived = isArchived,
+                onShare = { shareMultipleMediaWithSystemSheet(context, selectedMedia) },
+                onArchive = {
+                    val ids = selectedIds
+                    selectionState.clear(selectionContext)
+                    if (isArchived) {
+                        scope.launch {
+                            ids.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.ARCHIVED, false) }
                         }
-                        Button(
-                            onClick = {
-                                confirmPermanentDeleteSelected = true
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                            modifier = Modifier.weight(1f).padding(start = 8.dp),
-                        ) {
-                            Text("Delete permanently")
+                        AppToast.show(context, "Unarchived ${ids.size} item(s)", Toast.LENGTH_SHORT)
+                    } else {
+                        if (collectionViewModel != null) {
+                            collectionViewModel.applyMediaState(ids, MediaState.ARCHIVED)
+                        } else {
+                            scope.launch {
+                                ids.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.ARCHIVED, true) }
+                            }
+                        }
+                        AppToast.show(context, "Archived ${ids.size} item(s)", Toast.LENGTH_SHORT)
+                    }
+                },
+                onDelete = {
+                    val ids = selectedIds
+                    selectionState.clear(selectionContext)
+                    if (collectionViewModel != null) {
+                        collectionViewModel.applyMediaState(ids, MediaState.RECYCLE_BIN)
+                    } else {
+                        scope.launch {
+                            ids.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.RECYCLE_BIN, true) }
                         }
                     }
-                }
-            } else if (title == "Favorites" || title == "Favourites") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 4.dp,
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            onClick = {
-                                val ids = selectedIds
-                                selectedIds = emptySet()
-                                scope.launch {
-                                    ids.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.FAVORITE, false) }
-                                    Toast.makeText(context, "Removed ${ids.size} item(s) from Favorites", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Remove from Favorites (${selectedIds.size})")
-                        }
-                        TextButton(onClick = { shareMultipleMediaWithSystemSheet(context, selectedMedia) }) {
-                            Text("Share")
-                        }
+                    AppToast.show(context, "Moved ${ids.size} item(s) to Recycle Bin", Toast.LENGTH_SHORT)
+                },
+                onFavorite = {
+                    val ids = selectedIds
+                    val favoriteSnapshot = favoriteIds
+                    val targetFavorite = !allSelectedFavorite
+                    val idsToUpdate = if (targetFavorite) ids.filter { it !in favoriteSnapshot } else ids.filter { it in favoriteSnapshot }
+                    val message = formatFavoriteToastMessage(ids, favoriteSnapshot, targetFavorite)
+                    selectionState.clear(selectionContext)
+                    scope.launch {
+                        idsToUpdate.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.FAVORITE, targetFavorite) }
                     }
-                }
-            } else if (title == "Archived") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 4.dp,
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            onClick = {
-                                val ids = selectedIds
-                                selectedIds = emptySet()
-                                scope.launch {
-                                    ids.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.ARCHIVED, false) }
-                                    Toast.makeText(context, "Unarchived ${ids.size} item(s)", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Unarchive (${selectedIds.size})")
-                        }
-                        TextButton(onClick = { shareMultipleMediaWithSystemSheet(context, selectedMedia) }) {
-                            Text("Share")
-                        }
-                    }
-                }
-            } else {
-                AppSelectionActionBar(
-                    onShare = { shareMultipleMediaWithSystemSheet(context, selectedMedia) },
-                    onArchive = {
-                        val count = selectedIds.size
-                        collectionViewModel?.applyMediaState(selectedIds, MediaState.ARCHIVED)
-                        Toast.makeText(context, "Archived $count item(s)", Toast.LENGTH_SHORT).show()
-                        selectedIds = emptySet()
-                    },
-                    onDelete = {
-                        val count = selectedIds.size
-                        collectionViewModel?.applyMediaState(selectedIds, MediaState.RECYCLE_BIN)
-                        Toast.makeText(context, "Moved $count item(s) to Recycle Bin", Toast.LENGTH_SHORT).show()
-                        selectedIds = emptySet()
-                    },
-                    onFavorite = {
-                        val count = selectedIds.size
-                        collectionViewModel?.applyMediaState(selectedIds, MediaState.FAVORITE)
-                        Toast.makeText(context, "Added $count item(s) to Favorites", Toast.LENGTH_SHORT).show()
-                        selectedIds = emptySet()
-                    },
-                )
-            }
+                    AppToast.show(context, message, Toast.LENGTH_SHORT)
+                },
+            )
         }
     }
     selectedRecycleItem?.let { item ->
@@ -430,21 +399,8 @@ fun LibraryCollectionScreen(
     }
     fun launchPermanentDelete(toDelete: List<MediaItem>) {
         if (toDelete.isEmpty()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            pendingDeleteIds = toDelete.map { it.id }
-            runCatching {
-                val pendingIntent = MediaStore.createDeleteRequest(
-                    context.contentResolver,
-                    toDelete.map { it.uri },
-                )
-                deleteRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
-            }.onFailure {
-                pendingDeleteIds = emptyList()
-                Toast.makeText(context, "Unable to open delete confirmation", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            toDelete.forEach { item -> viewModel?.permanentlyDelete(item.id, item.uri) }
-        }
+        // Galleria's own confirmation dialog has already been shown and confirmed.
+        permanentDeleteController.requestDelete(toDelete, skipConfirmDialog = true)
     }
 
     if (confirmPermanentDelete) {
@@ -488,12 +444,10 @@ fun LibraryCollectionScreen(
                 TextButton(onClick = {
                     launchPermanentDelete(selectedMedia)
                     confirmPermanentDeleteSelected = false
-                    selectedIds = emptySet()
+                    selectionState.clear(selectionContext)
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmPermanentDeleteSelected = false }) { Text("Cancel") } },
         )
     }
 }
-
-private fun Set<Long>.toggle(id: Long): Set<Long> = if (id in this) this - id else this + id

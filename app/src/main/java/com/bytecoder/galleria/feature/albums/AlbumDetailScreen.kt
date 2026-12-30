@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.albums
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,8 @@ import com.bytecoder.galleria.core.ui.components.AppSelectionActionBar
 import com.bytecoder.galleria.core.ui.components.AppSelectionToolbar
 import com.bytecoder.galleria.core.ui.components.AppSortOptionsSheet
 import com.bytecoder.galleria.core.ui.components.AppTopBar
+import com.bytecoder.galleria.core.ui.components.SelectionContext
+import com.bytecoder.galleria.core.ui.components.formatFavoriteToastMessage
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaState
 import com.bytecoder.galleria.feature.recent.component.RecentMediaGrid
@@ -53,22 +57,23 @@ fun AlbumDetailScreen(
             getCollectionMedia = appContainer.getCollectionMediaUseCase,
             getAlbumMedia = appContainer.getAlbumMediaUseCase,
             setMediaStateUseCase = appContainer.setMediaStateUseCase,
-            mediaClipboard = appContainer.mediaClipboard,
         ),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var toolbarMoreExpanded by remember { mutableStateOf(false) }
+    val selectionContext = SelectionContext.ALBUM_DETAIL
+    val selectionState = appContainer.selectionState
+    val selectedIds = selectionState.idsFor(selectionContext)
+    val toolbarMoreExpanded = selectionState.isMoreExpanded(selectionContext)
     var detailColumns by remember { mutableIntStateOf(3) }
     var sortOrder by remember { mutableStateOf("Newest first") }
     var showSortSheet by remember { mutableStateOf(false) }
 
-    val selectionMode = selectedIds.isNotEmpty()
-    val selectedMedia = remember(state.media, selectedIds) { state.media.filter { it.id in selectedIds } }
+    val selectionMode = selectionState.isSelectionMode(selectionContext)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
-    LaunchedEffect(selectionMode) { if (!selectionMode) { toolbarMoreExpanded = false } }
+    val favoriteIds by appContainer.favoriteMediaIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val allSelectedFavorite = selectedIds.isNotEmpty() && selectedIds.all { it in favoriteIds }
+    BackHandler(enabled = selectionMode) { selectionState.clear(selectionContext) }
 
     val visibleMedia = remember(state.media, sortOrder) {
         when (sortOrder) {
@@ -80,44 +85,47 @@ fun AlbumDetailScreen(
             else -> state.media.sortedByDescending { it.dateAddedSeconds }
         }
     }
+    LaunchedEffect(visibleMedia) {
+        selectionState.pruneTo(selectionContext, visibleMedia.map { it.id }.toSet())
+    }
+    val selectedMedia = remember(visibleMedia, selectedIds) { visibleMedia.filter { it.id in selectedIds } }
+    val permanentDeleteController = com.bytecoder.galleria.core.ui.components.rememberPermanentDeleteController(
+        appContainer = appContainer,
+        onCompleted = { selectionState.clear(selectionContext) },
+    )
+    val moveToFolderController = com.bytecoder.galleria.core.ui.components.rememberMoveToFolderController(
+        appContainer = appContainer,
+        onCompleted = { selectionState.clear(selectionContext) },
+    )
 
     Column(Modifier.fillMaxSize()) {
         if (selectionMode) {
             AppSelectionToolbar(
                 selectedCount = selectedIds.size,
                 moreExpanded = toolbarMoreExpanded,
-                onMoreExpandedChange = { toolbarMoreExpanded = it },
-                onCancel = { selectedIds = emptySet() },
-                onSelectAll = { selectedIds = state.media.map { it.id }.toSet() },
-                onClearSelection = { selectedIds = emptySet() },
-                onCopy = {
-                    val uris = selectedMedia.map { it.uri }
-                    viewModel.copyToClipboard(uris)
-                    Toast.makeText(context, "Copied ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
-                    selectedIds = emptySet()
-                },
-                onMove = {
-                    val uris = selectedMedia.map { it.uri }
-                    viewModel.cutToClipboard(uris)
-                    Toast.makeText(context, "Cut ${uris.size} item(s)", Toast.LENGTH_SHORT).show()
-                    selectedIds = emptySet()
-                },
+                onMoreExpandedChange = { selectionState.setMoreExpanded(selectionContext, it) },
+                onCancel = { selectionState.clear(selectionContext) },
+                onSelectAll = { selectionState.selectAll(selectionContext, visibleMedia.map { it.id }.toSet()) },
+                onClearSelection = { selectionState.clear(selectionContext) },
+                selectAllEnabled = visibleMedia.isNotEmpty(),
                 onAddToAlbum = {
                     val ids = selectedIds
-                    selectedIds = emptySet()
+                    selectionState.clear(selectionContext)
                     onAddSelectedToAlbum(ids)
                 },
+                onMoveToFolder = { moveToFolderController.requestMove(selectedMedia) },
+                onDeleteFromDevice = { permanentDeleteController.requestDelete(selectedMedia) },
                 onMoveToVault = {
                     val ids = selectedIds
-                    selectedIds = emptySet()
+                    selectionState.clear(selectionContext)
                     scope.launch {
                         ids.forEach { id -> appContainer.addMediaToVaultUseCase(id) }
-                        Toast.makeText(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, "Moved ${ids.size} item(s) to Vault", Toast.LENGTH_SHORT)
                     }
                 },
                 onBackUp = {
                     val itemsToBackUp = selectedMedia
-                    selectedIds = emptySet()
+                    selectionState.clear(selectionContext)
                     com.bytecoder.galleria.feature.cloudbackup.queueMediaBackupWithFeedback(
                         context = context,
                         scope = scope,
@@ -158,14 +166,14 @@ fun AlbumDetailScreen(
                         onColumnsChanged = { detailColumns = it },
                         onMediaClicked = { item ->
                             if (selectionMode) {
-                                selectedIds = selectedIds.toggle(item.id)
+                                selectionState.toggle(selectionContext, item.id)
                             } else {
                                 appContainer.viewerSession.open(visibleMedia)
                                 onOpenViewer(item)
                             }
                         },
                         onMediaLongPressed = { item ->
-                            selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                            selectionState.toggle(selectionContext, item.id)
                         },
                         modifier = Modifier.weight(1f),
                     )
@@ -175,24 +183,31 @@ fun AlbumDetailScreen(
 
         if (selectionMode) {
             AppSelectionActionBar(
+                isFavorite = allSelectedFavorite,
                 onShare = { shareMultipleMediaWithSystemSheet(context, selectedMedia) },
                 onArchive = {
                     val count = selectedIds.size
                     viewModel.applyMediaState(selectedIds, MediaState.ARCHIVED)
-                    Toast.makeText(context, "Archived $count item(s)", Toast.LENGTH_SHORT).show()
-                    selectedIds = emptySet()
+                    AppToast.show(context, "Archived $count item(s)", Toast.LENGTH_SHORT)
+                    selectionState.clear(selectionContext)
                 },
                 onDelete = {
                     val count = selectedIds.size
                     viewModel.applyMediaState(selectedIds, MediaState.RECYCLE_BIN)
-                    Toast.makeText(context, "Moved $count item(s) to Recycle Bin", Toast.LENGTH_SHORT).show()
-                    selectedIds = emptySet()
+                    AppToast.show(context, "Moved $count item(s) to Recycle Bin", Toast.LENGTH_SHORT)
+                    selectionState.clear(selectionContext)
                 },
                 onFavorite = {
-                    val count = selectedIds.size
-                    viewModel.applyMediaState(selectedIds, MediaState.FAVORITE)
-                    Toast.makeText(context, "Added $count item(s) to Favorites", Toast.LENGTH_SHORT).show()
-                    selectedIds = emptySet()
+                    val ids = selectedIds
+                    val favoriteSnapshot = favoriteIds
+                    val targetFavorite = !allSelectedFavorite
+                    val idsToUpdate = if (targetFavorite) ids.filter { it !in favoriteSnapshot } else ids.filter { it in favoriteSnapshot }
+                    val message = formatFavoriteToastMessage(ids, favoriteSnapshot, targetFavorite)
+                    selectionState.clear(selectionContext)
+                    scope.launch {
+                        idsToUpdate.forEach { id -> appContainer.setMediaStateUseCase(id, MediaState.FAVORITE, targetFavorite) }
+                    }
+                    AppToast.show(context, message, Toast.LENGTH_SHORT)
                 },
             )
         }
@@ -213,5 +228,3 @@ fun AlbumDetailScreen(
         }
     }
 }
-
-private fun Set<Long>.toggle(id: Long): Set<Long> = if (id in this) this - id else this + id

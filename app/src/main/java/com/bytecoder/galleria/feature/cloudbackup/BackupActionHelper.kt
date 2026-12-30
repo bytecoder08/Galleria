@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.cloudbackup
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.content.Context
 import android.widget.Toast
 import com.bytecoder.galleria.core.di.AppContainer
@@ -22,11 +24,11 @@ fun queueMediaBackupWithFeedback(
     if (items.isEmpty()) return
     val prefs = appContainer.backupPreferencesRepository.current()
     if (!appContainer.cloudAuthRepository.account.value.isConnected) {
-        Toast.makeText(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+        AppToast.show(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
         return
     }
     if (!prefs.enabled) {
-        Toast.makeText(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+        AppToast.show(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
         return
     }
     val photoCount = items.count { it.mimeType?.startsWith("video/") != true }
@@ -42,13 +44,13 @@ fun queueMediaBackupWithFeedback(
         if (queued > 0) {
             CloudBackupWorker.enqueueImmediate(context, prefs)
             val sizeLabel = if (totalBytes > 0L) " • ${formatBytes(totalBytes)}" else ""
-            Toast.makeText(
+            AppToast.show(
                 context,
                 "Queued $queued of ${items.size} ($breakdown$sizeLabel) for Google Drive backup",
                 Toast.LENGTH_LONG,
-            ).show()
+            )
         } else {
-            Toast.makeText(context, "Selected item(s) are already backed up or excluded by settings", Toast.LENGTH_SHORT).show()
+            AppToast.show(context, "Selected item(s) are already backed up or excluded by settings", Toast.LENGTH_SHORT)
         }
     }
 }
@@ -61,20 +63,20 @@ fun queueAlbumBackupWithFeedback(
 ) {
     val prefs = appContainer.backupPreferencesRepository.current()
     if (!appContainer.cloudAuthRepository.account.value.isConnected) {
-        Toast.makeText(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+        AppToast.show(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
         return
     }
     if (!prefs.enabled) {
-        Toast.makeText(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+        AppToast.show(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
         return
     }
     scope.launch {
         val queued = appContainer.queueAlbumBackupUseCase(albumName)
         if (queued > 0) {
             CloudBackupWorker.enqueueImmediate(context, prefs)
-            Toast.makeText(context, "Queued $queued item(s) from $albumName for backup", Toast.LENGTH_SHORT).show()
+            AppToast.show(context, "Queued $queued item(s) from $albumName for backup", Toast.LENGTH_SHORT)
         } else {
-            Toast.makeText(context, "All eligible items in $albumName are already backed up", Toast.LENGTH_SHORT).show()
+            AppToast.show(context, "All eligible items in $albumName are already backed up", Toast.LENGTH_SHORT)
         }
     }
 }
@@ -87,11 +89,11 @@ fun queueFolderBackupWithFeedback(
 ) {
     val prefs = appContainer.backupPreferencesRepository.current()
     if (!appContainer.cloudAuthRepository.account.value.isConnected) {
-        Toast.makeText(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+        AppToast.show(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
         return
     }
     if (!prefs.enabled) {
-        Toast.makeText(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+        AppToast.show(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
         return
     }
     val displayName = folderPath.trim('/').substringAfterLast('/').ifBlank { folderPath }
@@ -99,9 +101,9 @@ fun queueFolderBackupWithFeedback(
         val queued = appContainer.queueFolderBackupUseCase(folderPath)
         if (queued > 0) {
             CloudBackupWorker.enqueueImmediate(context, prefs)
-            Toast.makeText(context, "Queued $queued item(s) from $displayName (including subfolders)", Toast.LENGTH_LONG).show()
+            AppToast.show(context, "Queued $queued item(s) from $displayName (including subfolders)", Toast.LENGTH_LONG)
         } else {
-            Toast.makeText(context, "All eligible items in $displayName are already backed up", Toast.LENGTH_SHORT).show()
+            AppToast.show(context, "All eligible items in $displayName are already backed up", Toast.LENGTH_SHORT)
         }
     }
 }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Tune
@@ -78,62 +77,6 @@ fun MediaTypeSwitcher(selected: String, onSelected: (String) -> Unit) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SelectionMediaTypeSwitcher(selected: String, onSelected: (String) -> Unit) {
-    val options = listOf(
-        "All" to Icons.Default.FilterAlt,
-        "Photos" to Icons.Default.Photo,
-        "Videos" to Icons.Default.Videocam,
-        "GIFs" to Icons.Default.Photo,
-    )
-    Surface(
-        modifier = Modifier
-            .widthIn(max = 340.dp)
-            .padding(horizontal = 12.dp)
-            .shadow(8.dp, CircleShape),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        tonalElevation = 6.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            options.forEach { (label, icon) ->
-                val isSelected = selected == label
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 1.dp),
-                    shape = CircleShape,
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    onClick = { onSelected(label) },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp).padding(end = 4.dp),
-                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )

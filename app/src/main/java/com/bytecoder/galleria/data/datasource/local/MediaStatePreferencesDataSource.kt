@@ -11,21 +11,62 @@ class MediaStatePreferencesDataSource(private val preferences: SharedPreferences
 
     fun setState(mediaId: Long, mediaState: String, enabled: Boolean) {
         val updated = state.value.toMutableMap()
-        val ids = updated.getOrPut(mediaState) { emptySet() }.toMutableSet()
         val editor = preferences.edit()
+
         if (enabled) {
-            ids += mediaId
-            if (mediaState == "recycle_bin") {
-                editor.putLong("recycle_bin_time_$mediaId", System.currentTimeMillis())
+            when (mediaState) {
+                "recycle_bin" -> {
+                    val archivedIds = updated["archived"].orEmpty().toMutableSet()
+                    if (archivedIds.remove(mediaId)) {
+                        updated["archived"] = archivedIds
+                        editor.putStringSet(key("archived"), archivedIds.map(Long::toString).toSet())
+                    }
+                    val binIds = updated.getOrPut("recycle_bin") { emptySet() }.toMutableSet()
+                    binIds += mediaId
+                    updated["recycle_bin"] = binIds
+                    editor.putLong("recycle_bin_time_$mediaId", System.currentTimeMillis())
+                    editor.putStringSet(key("recycle_bin"), binIds.map(Long::toString).toSet())
+                }
+                "archived" -> {
+                    // Recycled items cannot be archived while in Recycle Bin.
+                    if (mediaId in updated["recycle_bin"].orEmpty()) {
+                        return
+                    }
+                    val archivedIds = updated.getOrPut("archived") { emptySet() }.toMutableSet()
+                    archivedIds += mediaId
+                    updated["archived"] = archivedIds
+                    editor.putStringSet(key("archived"), archivedIds.map(Long::toString).toSet())
+                }
+                "favorite" -> {
+                    // Archived or recycled items cannot be added to Favorites.
+                    if (mediaId in updated["archived"].orEmpty() ||
+                        mediaId in updated["recycle_bin"].orEmpty()
+                    ) {
+                        return
+                    }
+                    val favIds = updated.getOrPut("favorite") { emptySet() }.toMutableSet()
+                    favIds += mediaId
+                    updated["favorite"] = favIds
+                    editor.putStringSet(key("favorite"), favIds.map(Long::toString).toSet())
+                }
+                else -> {
+                    val ids = updated.getOrPut(mediaState) { emptySet() }.toMutableSet()
+                    ids += mediaId
+                    updated[mediaState] = ids
+                    editor.putStringSet(key(mediaState), ids.map(Long::toString).toSet())
+                }
             }
         } else {
+            val ids = updated.getOrPut(mediaState) { emptySet() }.toMutableSet()
             ids -= mediaId
             if (mediaState == "recycle_bin") {
                 editor.remove("recycle_bin_time_$mediaId")
             }
+            updated[mediaState] = ids
+            editor.putStringSet(key(mediaState), ids.map(Long::toString).toSet())
         }
-        updated[mediaState] = ids
-        editor.putStringSet(key(mediaState), ids.map(Long::toString).toSet()).apply()
+
+        editor.apply()
         state.value = updated
     }
 

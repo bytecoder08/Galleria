@@ -1,16 +1,11 @@
 package com.bytecoder.galleria.feature.library
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.bytecoder.galleria.core.clipboard.MediaClipboard
-import com.bytecoder.galleria.core.clipboard.PendingMediaOperation
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaState
-import com.bytecoder.galleria.domain.usecase.CopyMediaToFolderUseCase
 import com.bytecoder.galleria.domain.usecase.GetCollectionMediaUseCase
-import com.bytecoder.galleria.domain.usecase.MoveMediaToFolderUseCase
 import com.bytecoder.galleria.domain.usecase.SetMediaStateUseCase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,9 +23,6 @@ class CollectionViewModel(
     title: String,
     getCollectionMedia: GetCollectionMediaUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
-    private val copyMediaToFolderUseCase: CopyMediaToFolderUseCase? = null,
-    private val moveMediaToFolderUseCase: MoveMediaToFolderUseCase? = null,
     private val folderPath: String? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(CollectionUiState())
@@ -53,39 +45,12 @@ class CollectionViewModel(
             }
         }
     }
-
-    fun copyToClipboard(uris: List<Uri>) {
-        mediaClipboard?.copy(uris)
-    }
-
-    fun cutToClipboard(uris: List<Uri>) {
-        mediaClipboard?.cut(uris)
-    }
-
-    fun pasteClipboard(pending: PendingMediaOperation, targetFolderPath: String, onFinished: () -> Unit) {
-        viewModelScope.launch {
-            val results = pending.sources.map { source ->
-                if (pending.cut) {
-                    moveMediaToFolderUseCase?.invoke(source, targetFolderPath)
-                } else {
-                    copyMediaToFolderUseCase?.invoke(source, targetFolderPath)
-                }
-            }
-            if (results.all { result -> result != null }) {
-                mediaClipboard?.clear()
-            }
-            onFinished()
-        }
-    }
 }
 
 class CollectionViewModelFactory(
     private val title: String,
     private val getCollectionMedia: GetCollectionMediaUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
-    private val copyMediaToFolderUseCase: CopyMediaToFolderUseCase? = null,
-    private val moveMediaToFolderUseCase: MoveMediaToFolderUseCase? = null,
     private val folderPath: String? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
@@ -94,9 +59,6 @@ class CollectionViewModelFactory(
             title,
             getCollectionMedia,
             setMediaStateUseCase,
-            mediaClipboard,
-            copyMediaToFolderUseCase,
-            moveMediaToFolderUseCase,
             folderPath,
         ) as T
 }

@@ -228,8 +228,10 @@ class CloudBackupViewModel(
                 val result = restoreRecord(record)
                 result.onSuccess { outcome ->
                     val msg = when (outcome) {
-                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED ->
-                            "Restored ${record.fileName} to Galleria Restored/${record.albumName}"
+                        com.bytecoder.galleria.domain.repository.RestoreItemOutcome.RESTORED -> {
+                            val dest = record.folderPath.trim('/').ifBlank { "Galleria Restored/${record.albumName}" }
+                            "Restored ${record.fileName} to $dest"
+                        }
                         com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS ->
                             "${record.fileName} is already on your device (skipped duplicate)."
                     }
@@ -297,7 +299,7 @@ class CloudBackupViewModel(
                     }
                 }
                 result.onSuccess { batch ->
-                    _messages.tryEmit(formatRestoreBatchMessage(batch, "to Galleria Restored"))
+                    _messages.tryEmit(formatRestoreBatchMessage(batch, "to original folders"))
                 }.onFailure { e ->
                     _messages.tryEmit(e.localizedMessage ?: "Restore failed")
                 }
@@ -428,7 +430,7 @@ class CloudBackupViewModel(
                 _messages.tryEmit(
                     formatRestoreBatchMessage(
                         com.bytecoder.galleria.domain.repository.RestoreBatchResult(restored, skipped, failed, firstError),
-                        "to Galleria Restored",
+                        "to original folders",
                     ),
                 )
             } catch (ce: kotlinx.coroutines.CancellationException) {

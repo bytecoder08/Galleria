@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.albums
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -119,7 +121,7 @@ fun AlbumsScreen(
         when (category) {
             "My Albums" -> state.albums.filter { it.id.startsWith("custom:") }
             "Smart Albums" -> if (smartAlbums.isNotEmpty()) smartAlbums else smartPlaceholderAlbums
-            else -> state.albums.filter { !it.id.startsWith("custom:") && !it.id.startsWith("ai:") }
+            else -> state.albums.filter { !it.id.startsWith("custom:") && !it.id.startsWith("ai:") && it.itemCount > 0 }
         }.let { albums ->
             when (albumSort) {
                 "Name (Z → A)" -> albums.sortedByDescending { it.title.lowercase() }
@@ -153,7 +155,7 @@ fun AlbumsScreen(
                             append("Categorized ${res.categorized} of ${res.analyzed} analyzed")
                             if (res.failed > 0) append(" (${res.failed} unreadable)")
                         }
-                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, msg, android.widget.Toast.LENGTH_SHORT)
                     }
                 },
             )
@@ -320,11 +322,11 @@ fun AlbumsScreen(
                                         )
                                     }
                                     viewModel.delete(title)
-                                    android.widget.Toast.makeText(
+                                    AppToast.show(
                                         context,
                                         "Deleted album. Moved ${exclusive.size} file(s) to Recycle Bin.",
                                         android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
+                                    )
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),

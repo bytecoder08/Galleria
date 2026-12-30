@@ -1,6 +1,10 @@
 package com.bytecoder.galleria.core.di
 
 import android.content.Context
+import com.bytecoder.galleria.domain.model.MediaState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.bytecoder.galleria.data.datasource.local.MediaStoreDataSource
 import com.bytecoder.galleria.data.datasource.local.MediaStoreCollectionDataSource
 import com.bytecoder.galleria.data.datasource.local.MediaStoreStorageDataSource
@@ -16,6 +20,8 @@ import com.bytecoder.galleria.data.datasource.local.MediaMetadataDataSource
 import com.bytecoder.galleria.data.datasource.local.MediaEditorDataSource
 import com.bytecoder.galleria.data.datasource.local.MediaFileOperationsDataSource
 import com.bytecoder.galleria.data.datasource.local.ProfilePreferencesDataSource
+import com.bytecoder.galleria.data.repository.MediaFileOperationsRepositoryImpl
+import com.bytecoder.galleria.domain.usecase.MoveMediaToFolderUseCase
 import com.bytecoder.galleria.data.mapper.MediaItemMapper
 import com.bytecoder.galleria.data.mapper.MediaCollectionMapper
 import com.bytecoder.galleria.data.mapper.StorageSummaryMapper
@@ -33,7 +39,6 @@ import com.bytecoder.galleria.data.repository.SearchHistoryRepositoryImpl
 import com.bytecoder.galleria.data.repository.ProfileRepositoryImpl
 import com.bytecoder.galleria.data.repository.MediaMetadataRepositoryImpl
 import com.bytecoder.galleria.data.repository.MediaEditorRepositoryImpl
-import com.bytecoder.galleria.data.repository.MediaFileOperationsRepositoryImpl
 import com.bytecoder.galleria.domain.repository.MediaRepository
 import com.bytecoder.galleria.domain.repository.MediaCollectionRepository
 import com.bytecoder.galleria.domain.repository.StorageRepository
@@ -78,18 +83,25 @@ import com.bytecoder.galleria.domain.usecase.ClearRecentSearchesUseCase
 import com.bytecoder.galleria.domain.usecase.GetMediaMetadataUseCase
 import com.bytecoder.galleria.domain.usecase.ExportEditedImageUseCase
 import com.bytecoder.galleria.domain.usecase.PermanentlyDeleteMediaUseCase
-import com.bytecoder.galleria.domain.usecase.CopyMediaToFolderUseCase
-import com.bytecoder.galleria.domain.usecase.MoveMediaToFolderUseCase
-import com.bytecoder.galleria.core.clipboard.MediaClipboard
 import com.bytecoder.galleria.domain.usecase.SetWallpaperUseCase
 import com.bytecoder.galleria.data.mapper.DuplicateSummaryMapper
 
 class AppContainer(context: Context) {
     val viewerSession = ViewerSession()
-    val mediaClipboard = MediaClipboard()
     val mediaRepository: MediaRepository = MediaRepositoryImpl(
         mediaStoreDataSource = MediaStoreDataSource(context.contentResolver),
         mediaItemMapper = MediaItemMapper(),
+    )
+
+    private val mediaStateRepository: MediaStateRepository = MediaStateRepositoryImpl(
+        mediaRepository = mediaRepository,
+        stateDataSource = MediaStatePreferencesDataSource(
+            context.getSharedPreferences("media_state", Context.MODE_PRIVATE),
+        ),
+    )
+
+    val vaultRepository: VaultRepository = VaultRepositoryImpl(
+        EncryptedVaultDataSource(context.getSharedPreferences("vault", Context.MODE_PRIVATE)),
     )
 
     private val albumMembershipDataSource = AlbumMembershipPreferencesDataSource(
@@ -104,18 +116,13 @@ class AppContainer(context: Context) {
         ),
         membershipDataSource = albumMembershipDataSource,
         mediaRepository = mediaRepository,
+        mediaStateRepository = mediaStateRepository,
+        vaultRepository = vaultRepository,
     )
 
     private val storageRepository: StorageRepository = StorageRepositoryImpl(
         dataSource = MediaStoreStorageDataSource(context.contentResolver),
         mapper = StorageSummaryMapper(),
-    )
-
-    private val mediaStateRepository: MediaStateRepository = MediaStateRepositoryImpl(
-        mediaRepository = mediaRepository,
-        stateDataSource = MediaStatePreferencesDataSource(
-            context.getSharedPreferences("media_state", Context.MODE_PRIVATE),
-        ),
     )
 
     val appLockRepository: AppLockRepository = AppLockRepositoryImpl(
@@ -125,6 +132,8 @@ class AppContainer(context: Context) {
     private val albumMembershipRepository: AlbumMembershipRepository = AlbumMembershipRepositoryImpl(
         mediaRepository = mediaRepository,
         membershipDataSource = albumMembershipDataSource,
+        mediaStateRepository = mediaStateRepository,
+        vaultRepository = vaultRepository,
     )
 
     private val settingsRepository: SettingsRepository = SettingsRepositoryImpl(
@@ -135,10 +144,6 @@ class AppContainer(context: Context) {
     private val duplicateRepository: DuplicateRepository = DuplicateRepositoryImpl(
         dataSource = MediaStoreDuplicateDataSource(context.contentResolver),
         mapper = DuplicateSummaryMapper(),
-    )
-
-    val vaultRepository: VaultRepository = VaultRepositoryImpl(
-        EncryptedVaultDataSource(context.getSharedPreferences("vault", Context.MODE_PRIVATE)),
     )
 
     private val searchHistoryRepository: SearchHistoryRepository = SearchHistoryRepositoryImpl(
@@ -160,13 +165,10 @@ class AppContainer(context: Context) {
     val getMediaItemUseCase = GetMediaItemUseCase(mediaRepository)
     val getMediaMetadataUseCase = GetMediaMetadataUseCase(MediaMetadataRepositoryImpl(MediaMetadataDataSource(context.contentResolver)))
     val exportEditedImageUseCase = ExportEditedImageUseCase(MediaEditorRepositoryImpl(MediaEditorDataSource(context.contentResolver)))
-    private val mediaFileOperationsRepository = MediaFileOperationsRepositoryImpl(MediaFileOperationsDataSource(context.contentResolver))
-    val copyMediaToFolderUseCase = CopyMediaToFolderUseCase(mediaFileOperationsRepository)
-    val moveMediaToFolderUseCase = MoveMediaToFolderUseCase(mediaFileOperationsRepository)
     val permanentlyDeleteMediaUseCase = PermanentlyDeleteMediaUseCase(mediaRepository)
     val setWallpaperUseCase = SetWallpaperUseCase(WallpaperRepositoryImpl(WallpaperDataSource(context)))
     val getAlbumsUseCase = GetAlbumsUseCase(mediaCollectionRepository)
-    val getCollectionMediaUseCase = GetCollectionMediaUseCase(mediaRepository, vaultRepository)
+    val getCollectionMediaUseCase = GetCollectionMediaUseCase(mediaRepository, vaultRepository, mediaStateRepository)
     val searchMediaUseCase = SearchMediaUseCase(mediaRepository, mediaStateRepository, vaultRepository)
     val getStorageSummaryUseCase = GetStorageSummaryUseCase(storageRepository)
     val createAlbumUseCase = CreateAlbumUseCase(mediaCollectionRepository)
@@ -174,6 +176,15 @@ class AppContainer(context: Context) {
     val deleteAlbumUseCase = DeleteAlbumUseCase(mediaCollectionRepository)
     val getMediaStateCollectionUseCase = GetMediaStateCollectionUseCase(mediaStateRepository)
     val setMediaStateUseCase = SetMediaStateUseCase(mediaStateRepository)
+    val favoriteMediaIds: Flow<Set<Long>> = mediaStateRepository.observeStates()
+        .map { states ->
+            val archived = states[MediaState.ARCHIVED.name.lowercase()].orEmpty()
+            val recycled = states[MediaState.RECYCLE_BIN.name.lowercase()].orEmpty()
+            states[MediaState.FAVORITE.name.lowercase()].orEmpty() - archived - recycled
+        }
+        .distinctUntilChanged()
+    val mediaFileOperationsRepository = MediaFileOperationsRepositoryImpl(MediaFileOperationsDataSource(context.contentResolver))
+    val moveMediaToFolderUseCase = MoveMediaToFolderUseCase(mediaFileOperationsRepository)
     val purgeExpiredRecycleBinItemsUseCase = com.bytecoder.galleria.domain.usecase.PurgeExpiredRecycleBinItemsUseCase(mediaStateRepository)
     val setAppLockPinUseCase = SetAppLockPinUseCase(appLockRepository)
     val verifyAppLockPinUseCase = VerifyAppLockPinUseCase(appLockRepository)
@@ -265,6 +276,11 @@ class AppContainer(context: Context) {
             ),
             mediaRepository = mediaRepository,
             vaultRepository = vaultRepository,
+            mediaStateRepository = mediaStateRepository,
         )
+    }
+
+    val selectionState: com.bytecoder.galleria.core.ui.components.SharedSelectionState by lazy {
+        com.bytecoder.galleria.core.ui.components.SharedSelectionState()
     }
 }

@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.vault.lock
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -182,7 +184,7 @@ fun AppLockScreen(
         if (fromDeviceReconfig) {
             pendingReconfigDeviceAuth = false
             viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY, true)
-            Toast.makeText(context, "Device PIN enabled as primary Vault lock.", Toast.LENGTH_SHORT).show()
+            AppToast.show(context, "Device PIN enabled as primary Vault lock.", Toast.LENGTH_SHORT)
             onSuccess()
         } else if (allowChange) {
             changingPin = true
@@ -512,7 +514,7 @@ fun AppLockScreen(
                             } else {
                                 viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY, true)
                                 viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_IN_APP_PIN, false)
-                                Toast.makeText(context, "Device PIN lock enabled for Vault", Toast.LENGTH_SHORT).show()
+                                AppToast.show(context, "Device PIN lock enabled for Vault", Toast.LENGTH_SHORT)
                                 finishPrimarySetup()
                             }
                         } else {
@@ -797,11 +799,11 @@ fun AppLockScreen(
         if (enableDeviceWithCustom) {
             viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_DEVICE_SECURITY, true)
         }
-        Toast.makeText(
+        AppToast.show(
             context,
             "You can set a recovery question later in Vault Settings → Security Question & Recovery",
             Toast.LENGTH_LONG,
-        ).show()
+        )
         finishPrimarySetup()
     }
 
@@ -923,7 +925,7 @@ fun AppLockScreen(
                             val availabilityError = checkBiometricAvailability()
                             if (availabilityError == null) {
                                 viewModel.setAuthModeEnabled(AppLockPreferencesDataSource.MODE_BIOMETRIC, true)
-                                Toast.makeText(context, "Biometric unlock enabled for Vault.", Toast.LENGTH_SHORT).show()
+                                AppToast.show(context, "Biometric unlock enabled for Vault.", Toast.LENGTH_SHORT)
                                 showBiometricSetupDialog = false
                                 onSuccess()
                             } else {

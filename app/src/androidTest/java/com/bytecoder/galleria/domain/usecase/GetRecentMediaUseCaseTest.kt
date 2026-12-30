@@ -51,6 +51,23 @@ class GetRecentMediaUseCaseTest {
         assertEquals(listOf(visible), result)
     }
 
+    @Test
+    fun collectionMediaAndFolderExcludeArchivedAndRecycledItems() = runBlocking {
+        val useCase = GetCollectionMediaUseCase(
+            repository = FakeMediaRepository(listOf(visible, archived, recycled)),
+            mediaStateRepository = FakeMediaStateRepository(
+                mapOf(
+                    "archived" to setOf(archived.id),
+                    "recycle_bin" to setOf(recycled.id),
+                ),
+            ),
+        )
+
+        assertEquals(listOf(visible), useCase("Camera").first())
+        assertEquals(listOf(visible), useCase("Downloads").first())
+        assertEquals(listOf(visible), useCase.inFolder("DCIM/Camera").first())
+    }
+
     private fun media(id: Long, name: String) = MediaItem(
         id = id,
         uri = Uri.parse("content://media/$id"),

@@ -5,9 +5,11 @@ import com.bytecoder.galleria.data.datasource.local.SmartAlbumDao
 import com.bytecoder.galleria.data.datasource.local.SmartAlbumTagEntity
 import com.bytecoder.galleria.domain.model.MediaCollection
 import com.bytecoder.galleria.domain.model.MediaItem
+import com.bytecoder.galleria.domain.model.MediaState
 import com.bytecoder.galleria.domain.model.SmartAlbumCategory
 import com.bytecoder.galleria.domain.model.SmartAlbumLabelMapper
 import com.bytecoder.galleria.domain.repository.MediaRepository
+import com.bytecoder.galleria.domain.repository.MediaStateRepository
 import com.bytecoder.galleria.domain.repository.SmartAlbumRepository
 import com.bytecoder.galleria.domain.repository.SmartAlbumScanResult
 import com.bytecoder.galleria.domain.repository.VaultRepository
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -27,7 +30,16 @@ class SmartAlbumRepositoryImpl(
     private val analyzer: SmartAlbumAnalyzer,
     private val mediaRepository: MediaRepository,
     private val vaultRepository: VaultRepository,
+    private val mediaStateRepository: MediaStateRepository? = null,
 ) : SmartAlbumRepository {
+    private fun hiddenIdsFlow(): Flow<Set<Long>> {
+        val statesFlow = mediaStateRepository?.observeStates() ?: flowOf(emptyMap())
+        return combine(vaultRepository.observeMediaIds(), statesFlow) { vaultIds, states ->
+            vaultIds +
+                states[MediaState.ARCHIVED.name.lowercase()].orEmpty() +
+                states[MediaState.RECYCLE_BIN.name.lowercase()].orEmpty()
+        }
+    }
 
     private val scanMutex = Mutex()
     private val _isScanning = MutableStateFlow(false)
@@ -36,10 +48,10 @@ class SmartAlbumRepositoryImpl(
     override fun observeSmartAlbums(): Flow<List<MediaCollection>> = combine(
         smartAlbumDao.observeActiveTags(),
         mediaRepository.observeRecentMedia(),
-        vaultRepository.observeMediaIds(),
-    ) { tags, allMedia, vaultIds ->
+        hiddenIdsFlow(),
+    ) { tags, allMedia, hiddenIds ->
         val visibleById = allMedia
-            .filter { it.id !in vaultIds }
+            .filter { it.id !in hiddenIds }
             .associateBy { it.id }
 
         val grouped = linkedMapOf<SmartAlbumCategory, MutableList<MediaItem>>()
@@ -67,17 +79,17 @@ class SmartAlbumRepositoryImpl(
     override fun observeMediaInCategory(category: SmartAlbumCategory): Flow<List<MediaItem>> = combine(
         smartAlbumDao.observeMediaIdsForCategory(category.name),
         mediaRepository.observeRecentMedia(),
-        vaultRepository.observeMediaIds(),
-    ) { tags, allMedia, vaultIds ->
+        hiddenIdsFlow(),
+    ) { tags, allMedia, hiddenIds ->
         val allowedIds = tags.map { it.localMediaId }.toSet()
         allMedia
-            .filter { it.id in allowedIds && it.id !in vaultIds }
+            .filter { it.id in allowedIds && it.id !in hiddenIds }
             .sortedByDescending { it.dateAddedSeconds }
     }
 
     override fun observeCategoriesForMedia(localMediaId: Long): Flow<List<SmartAlbumCategory>> =
-        smartAlbumDao.observeActiveTagsForMedia(localMediaId).combine(vaultRepository.observeMediaIds()) { tags, vaultIds ->
-            if (localMediaId in vaultIds) {
+        smartAlbumDao.observeActiveTagsForMedia(localMediaId).combine(hiddenIdsFlow()) { tags, hiddenIds ->
+            if (localMediaId in hiddenIds) {
                 emptyList()
             } else {
                 tags.mapNotNull { tag ->
@@ -97,9 +109,9 @@ class SmartAlbumRepositoryImpl(
                     // Clears only empty error/unrecognized sentinels; preserves all user-removed real tags.
                     smartAlbumDao.clearEmptySentinels()
                 }
-                val vaultIds = vaultRepository.observeMediaIds().first()
+                val hiddenIds = hiddenIdsFlow().first()
                 val media = mediaRepository.observeRecentMedia().first()
-                    .filter { it.id !in vaultIds }
+                    .filter { it.id !in hiddenIds }
 
                 var analyzed = 0
                 var categorized = 0

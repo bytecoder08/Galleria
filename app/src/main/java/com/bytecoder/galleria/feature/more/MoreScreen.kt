@@ -30,7 +30,7 @@ import com.bytecoder.galleria.domain.model.LocalProfile
 fun MoreScreen(
     appContainer: AppContainer,
     profile: LocalProfile,
-    onOpenLibrary: (String) -> Unit,
+    onOpenSection: (String) -> Unit,
     onOpenVault: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDetail: (String) -> Unit,
@@ -84,9 +84,8 @@ fun MoreScreen(
                             },
                             onClick = {
                                 when (title) {
-                                    "Favorites", "Downloads", "Archived", "Recycle Bin" -> onOpenLibrary(title)
+                                    "Favorites", "Downloads", "Archived", "Recycle Bin" -> onOpenSection(title)
                                     "Vault" -> onOpenVault()
-                                    "Settings" -> onOpenSettings()
                                     else -> onOpenSpecial(title)
                                 }
                             },

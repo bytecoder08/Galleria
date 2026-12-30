@@ -139,6 +139,7 @@ class CloudBackupRepositoryImpl(
                 val mimeType = item.mimeType?.takeIf { it.isNotBlank() }
                     ?: if (isVideo) "video/mp4" else "image/jpeg"
                 val sizeBytes = if (item.sizeBytes > 0L) item.sizeBytes else queryFileSize(item.uri)
+                val folderPath = queryRelativePath(item.uri)
 
                 toUpsert += BackupRecordEntity(
                     localMediaId = item.id,
@@ -148,7 +149,7 @@ class CloudBackupRepositoryImpl(
                     mimeType = mimeType,
                     sizeBytes = sizeBytes,
                     albumName = album,
-                    folderPath = "",
+                    folderPath = folderPath,
                     backupTimestampMillis = 0L,
                     status = BackupStatus.QUEUED.name,
                     lastModifiedSeconds = item.dateModifiedSeconds,
@@ -536,10 +537,12 @@ class CloudBackupRepositoryImpl(
             .trim()
             .ifBlank { "Restored" }
         val baseDir = if (safeIsVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-        val relativePath = "$baseDir/Galleria Restored/$safeAlbum"
+        val fallbackRelativePath = "$baseDir/Galleria Restored/$safeAlbum"
+        val originalFolderPath = record.folderPath.replace('\\', '/').trim('/').trim()
+        val preferredRelativePath = originalFolderPath.ifBlank { fallbackRelativePath }
 
         // Duplicate prevention: skip only if a completed (IS_PENDING = 0) matching copy exists.
-        if (isAlreadyRestoredLocally(collectionUri, relativePath, safeFileName, record)) {
+        if (isAlreadyRestoredLocally(collectionUri, preferredRelativePath, safeFileName, record)) {
             onProgress(record.sizeBytes, record.sizeBytes)
             return Result.success(com.bytecoder.galleria.domain.repository.RestoreItemOutcome.SKIPPED_ALREADY_EXISTS)
         }
@@ -554,18 +557,27 @@ class CloudBackupRepositoryImpl(
         val token = authRepository.getValidAccessToken()
             ?: return Result.failure(DriveApiException.Unauthorized())
 
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, safeMime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$relativePath/")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        fun tryInsert(relPath: String): Pair<Uri, String>? {
+            val normalizedRel = "${relPath.trimEnd('/')}/"
+            val targetName = resolveRestoreFileName(collectionUri, normalizedRel, safeFileName)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                put(MediaStore.MediaColumns.MIME_TYPE, safeMime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, normalizedRel)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = runCatching { contentResolver.insert(collectionUri, values) }.getOrNull() ?: return null
+            return uri to targetName
         }
 
-        val targetUri = try {
-            contentResolver.insert(collectionUri, values)
-        } catch (e: Exception) {
-            return Result.failure(IOException("MediaStore rejected $safeFileName: ${e.localizedMessage}"))
-        } ?: return Result.failure(IOException("Could not create MediaStore entry for $safeFileName."))
+        val inserted = tryInsert(preferredRelativePath)
+            ?: if (preferredRelativePath != fallbackRelativePath) {
+                tryInsert(fallbackRelativePath)
+            } else {
+                null
+            }
+            ?: return Result.failure(IOException("Could not create MediaStore entry for $safeFileName."))
+        val targetUri = inserted.first
 
         return try {
             var writtenBytes = 0L
@@ -813,6 +825,49 @@ class CloudBackupRepositoryImpl(
         runCatching {
             contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
         }.getOrDefault(0L)
+
+    private fun queryRelativePath(uri: Uri): String =
+        runCatching {
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.RELATIVE_PATH),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                    cursor.getString(0)?.replace('\\', '/')?.trim('/')?.trim().orEmpty()
+                } else {
+                    ""
+                }
+            }.orEmpty()
+        }.getOrDefault("")
+
+    private fun resolveRestoreFileName(
+        collectionUri: Uri,
+        normalizedRelativePath: String,
+        originalName: String,
+    ): String {
+        fun exists(name: String): Boolean = runCatching {
+            val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+            val args = arrayOf(name, normalizedRelativePath)
+            contentResolver.query(collectionUri, arrayOf(MediaStore.MediaColumns._ID), selection, args, null)?.use { cursor ->
+                cursor.moveToFirst()
+            } ?: false
+        }.getOrDefault(false)
+
+        if (!exists(originalName)) return originalName
+        val dot = originalName.lastIndexOf('.')
+        val base = if (dot > 0) originalName.substring(0, dot) else originalName
+        val ext = if (dot > 0) originalName.substring(dot) else ""
+        var index = 1
+        while (index <= 9999) {
+            val candidate = "${base}_$index$ext"
+            if (!exists(candidate)) return candidate
+            index++
+        }
+        return "${base}_${System.currentTimeMillis()}$ext"
+    }
 
     private fun skipFully(input: InputStream, bytesToSkip: Long) {
         var remaining = bytesToSkip

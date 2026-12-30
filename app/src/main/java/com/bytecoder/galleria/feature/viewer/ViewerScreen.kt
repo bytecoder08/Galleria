@@ -1,5 +1,7 @@
 package com.bytecoder.galleria.feature.viewer
 
+
+import com.bytecoder.galleria.core.ui.util.AppToast
 import android.app.Activity
 import android.os.Build
 import android.provider.MediaStore
@@ -7,18 +9,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.media3.common.MediaItem as Media3MediaItem
 import androidx.media3.common.PlaybackException
@@ -131,97 +127,16 @@ fun ViewerRoute(
     onEdit: (Long) -> Unit,
     onUseAs: (Long) -> Unit,
     onAddTo: (Long) -> Unit,
+    onAddToAlbum: ((Long) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var currentMediaId by rememberSaveable { mutableStateOf(mediaId) }
     var swipeDirection by remember { mutableStateOf(1) }
-    val pendingClipboard by appContainer.mediaClipboard.pending.collectAsStateWithLifecycle()
-    var showPasteDialog by remember { mutableStateOf(false) }
-    var pasteFolderInput by remember { mutableStateOf("Pictures/Galleria") }
-    var isPasting by remember { mutableStateOf(false) }
-    var pendingDeleteItem by remember { mutableStateOf<MediaItem?>(null) }
-    var pendingMoveDeleteCount by remember { mutableStateOf(0) }
-    var pendingMoveDest by remember { mutableStateOf("") }
-
-    val deleteRequestLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            if (pendingMoveDeleteCount > 0) {
-                appContainer.mediaClipboard.clear()
-                Toast.makeText(context, "Moved $pendingMoveDeleteCount item(s) to $pendingMoveDest", Toast.LENGTH_SHORT).show()
-                pendingMoveDeleteCount = 0
-                pendingMoveDest = ""
-                onBack()
-            } else {
-                val deletedId = pendingDeleteItem?.id
-                pendingDeleteItem = null
-                if (deletedId != null) {
-                    scope.launch {
-                        appContainer.setMediaStateUseCase(deletedId, MediaState.FAVORITE, false)
-                        appContainer.setMediaStateUseCase(deletedId, MediaState.ARCHIVED, false)
-                        appContainer.setMediaStateUseCase(deletedId, MediaState.RECYCLE_BIN, false)
-                        appContainer.removeMediaFromVaultUseCase(deletedId)
-                    }
-                }
-                Toast.makeText(context, "Deleted from device", Toast.LENGTH_SHORT).show()
-                onBack()
-            }
-        } else {
-            if (pendingMoveDeleteCount > 0) {
-                appContainer.mediaClipboard.clear()
-                Toast.makeText(context, "Copied to $pendingMoveDest (original kept)", Toast.LENGTH_SHORT).show()
-                pendingMoveDeleteCount = 0
-                pendingMoveDest = ""
-            }
-            pendingDeleteItem = null
-        }
-    }
-
-    fun executePermanentDelete(item: MediaItem) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            pendingDeleteItem = item
-            runCatching {
-                val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, listOf(item.uri))
-                deleteRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
-            }.onFailure {
-                scope.launch {
-                    val deleted = appContainer.permanentlyDeleteMediaUseCase(item.uri)
-                    if (deleted) {
-                        appContainer.setMediaStateUseCase(item.id, MediaState.FAVORITE, false)
-                        appContainer.setMediaStateUseCase(item.id, MediaState.ARCHIVED, false)
-                        appContainer.setMediaStateUseCase(item.id, MediaState.RECYCLE_BIN, false)
-                        appContainer.removeMediaFromVaultUseCase(item.id)
-                    }
-                    Toast.makeText(
-                        context,
-                        if (deleted) "Deleted from device" else "Unable to delete this file",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    pendingDeleteItem = null
-                    if (deleted) onBack()
-                }
-            }
-        } else {
-            scope.launch {
-                val deleted = appContainer.permanentlyDeleteMediaUseCase(item.uri)
-                if (deleted) {
-                    appContainer.setMediaStateUseCase(item.id, MediaState.FAVORITE, false)
-                    appContainer.setMediaStateUseCase(item.id, MediaState.ARCHIVED, false)
-                    appContainer.setMediaStateUseCase(item.id, MediaState.RECYCLE_BIN, false)
-                    appContainer.removeMediaFromVaultUseCase(item.id)
-                }
-                Toast.makeText(
-                    context,
-                    if (deleted) "Deleted from device" else "Unable to delete this file",
-                    Toast.LENGTH_SHORT,
-                ).show()
-                pendingDeleteItem = null
-                if (deleted) onBack()
-            }
-        }
-    }
+    val permanentDeleteController = com.bytecoder.galleria.core.ui.components.rememberPermanentDeleteController(
+        appContainer = appContainer,
+        onCompleted = { onBack() },
+    )
 
     val sessionItems = appContainer.viewerSession.items
     val hasInSession = remember(sessionItems, currentMediaId) { sessionItems.any { it.id == currentMediaId } }
@@ -270,49 +185,27 @@ fun ViewerRoute(
         onEdit = { onEdit(targetMediaId) },
         onUseAs = { onUseAs(targetMediaId) },
         onAddTo = { onAddTo(targetMediaId) },
-        onCopy = {
-                item?.let {
-                    appContainer.mediaClipboard.copy(it.uri)
-                    Toast.makeText(context, "Copied! Use overflow menu → Paste to choose a folder.", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onCut = {
-                item?.let {
-                    appContainer.mediaClipboard.cut(it.uri)
-                    Toast.makeText(context, "Cut! Use overflow menu → Paste to move to a folder.", Toast.LENGTH_SHORT).show()
-                }
-            },
-            pasteCount = pendingClipboard?.sources?.size ?: 0,
-            pasteIsCut = pendingClipboard?.cut == true,
-            onPaste = {
-                if (pendingClipboard != null) {
-                    showPasteDialog = true
-                }
-            },
+        onAddToAlbum = onAddToAlbum?.let { callback -> { callback(targetMediaId) } },
             onPermanentDelete = {
                 item?.let { target ->
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        executePermanentDelete(target)
-                    } else {
-                        pendingDeleteItem = target
-                    }
+                    permanentDeleteController.requestDelete(listOf(target))
                 }
             },
             onBackUpToDrive = {
                 item?.let { target ->
                     val prefs = appContainer.backupPreferencesRepository.current()
                     if (!appContainer.cloudAuthRepository.account.value.isConnected) {
-                        Toast.makeText(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+                        AppToast.show(context, "Connect Google Drive in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
                     } else if (!prefs.enabled) {
-                        Toast.makeText(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG).show()
+                        AppToast.show(context, "Enable Cloud Backup in Settings → Cloud Backup first.", Toast.LENGTH_LONG)
                     } else {
                         scope.launch {
                             val queued = appContainer.queueMediaBackupUseCase(listOf(target))
                             if (queued > 0) {
                                 com.bytecoder.galleria.data.worker.CloudBackupWorker.enqueueImmediate(context, prefs)
-                                Toast.makeText(context, "Queued ${target.displayName} for Google Drive backup", Toast.LENGTH_SHORT).show()
+                                AppToast.show(context, "Queued ${target.displayName} for Google Drive backup", Toast.LENGTH_SHORT)
                             } else {
-                                Toast.makeText(context, "${target.displayName} is already backed up", Toast.LENGTH_SHORT).show()
+                                AppToast.show(context, "${target.displayName} is already backed up", Toast.LENGTH_SHORT)
                             }
                         }
                     }
@@ -324,11 +217,11 @@ fun ViewerRoute(
                         .firstOrNull().orEmpty()
                     val currentlyArchived = archivedList.any { it.id == targetMediaId }
                     appContainer.setMediaStateUseCase(targetMediaId, MediaState.ARCHIVED, !currentlyArchived)
-                    Toast.makeText(
+                    AppToast.show(
                         context,
                         if (currentlyArchived) "Unarchived" else "Moved to Archive",
                         Toast.LENGTH_SHORT,
-                    ).show()
+                    )
                     if (!currentlyArchived) onBack()
                 }
             },
@@ -338,11 +231,11 @@ fun ViewerRoute(
                         .firstOrNull().orEmpty()
                     val inBin = binList.any { it.id == targetMediaId }
                     appContainer.setMediaStateUseCase(targetMediaId, MediaState.RECYCLE_BIN, !inBin)
-                    Toast.makeText(
+                    AppToast.show(
                         context,
                         if (inBin) "Restored from Recycle Bin" else "Moved to Recycle Bin",
                         Toast.LENGTH_SHORT,
-                    ).show()
+                    )
                     if (!inBin) onBack()
                 }
             },
@@ -352,10 +245,10 @@ fun ViewerRoute(
                     val inVault = targetMediaId in vaultIds
                     if (inVault) {
                         appContainer.removeMediaFromVaultUseCase(targetMediaId)
-                        Toast.makeText(context, "Removed from Vault", Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, "Removed from Vault", Toast.LENGTH_SHORT)
                     } else {
                         appContainer.addMediaToVaultUseCase(targetMediaId)
-                        Toast.makeText(context, "Moved to Vault", Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, "Moved to Vault", Toast.LENGTH_SHORT)
                         onBack()
                     }
                 }
@@ -366,16 +259,19 @@ fun ViewerRoute(
                 .collectAsStateWithLifecycle(initialValue = emptyList()).value.any { it.id == targetMediaId },
             isInVault = targetMediaId in appContainer.observeVaultMediaUseCase()
                 .collectAsStateWithLifecycle(initialValue = emptySet()).value,
-            smartAlbumCategories = appContainer.smartAlbumRepository.observeCategoriesForMedia(targetMediaId)
-                .collectAsStateWithLifecycle(initialValue = emptyList()).value,
+            smartAlbumCategories = appContainer.viewerSession.sourceSmartAlbum?.let { sourceCategory ->
+                val observedCategories = appContainer.smartAlbumRepository.observeCategoriesForMedia(targetMediaId)
+                    .collectAsStateWithLifecycle(initialValue = emptyList()).value
+                if (sourceCategory in observedCategories) listOf(sourceCategory) else emptyList()
+            } ?: emptyList(),
             onRemoveFromSmartAlbum = { category ->
                 scope.launch {
                     appContainer.smartAlbumRepository.removeFromCategory(targetMediaId, category)
-                    Toast.makeText(
+                    AppToast.show(
                         context,
                         "Removed from ${category.displayName} (original kept)",
                         Toast.LENGTH_SHORT,
-                    ).show()
+                    )
                 }
             },
         currentItem = item,
@@ -390,139 +286,6 @@ fun ViewerRoute(
             currentMediaId = sourceMedia[itemIndex + 1].id
         }) else null,
     )
-
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-        pendingDeleteItem?.let { item ->
-            AlertDialog(
-                onDismissRequest = { pendingDeleteItem = null },
-                title = { Text("Delete from device?") },
-                text = { Text("Permanently delete \"${item.displayName}\"? This action cannot be undone.") },
-                confirmButton = {
-                    Button(onClick = { executePermanentDelete(item) }) {
-                        Text("Delete permanently")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingDeleteItem = null }) {
-                        Text("Cancel")
-                    }
-                },
-            )
-        }
-    }
-
-    if (showPasteDialog && pendingClipboard != null) {
-        val op = pendingClipboard!!
-        val presetFolders = remember { listOf("Pictures", "Pictures/Galleria", "DCIM/Camera", "Download") }
-        AlertDialog(
-            onDismissRequest = { if (!isPasting) showPasteDialog = false },
-            title = { Text(if (op.cut) "Move to folder" else "Copy to folder") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Choose a destination folder for ${op.sources.size} item(s):",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        presetFolders.forEach { folder ->
-                            SuggestionChip(
-                                onClick = { pasteFolderInput = folder },
-                                label = { Text(folder) },
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = pasteFolderInput,
-                        onValueChange = { pasteFolderInput = it },
-                        label = { Text("Folder path") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = pasteFolderInput.isNotBlank() && !isPasting,
-                    onClick = {
-                        val dest = pasteFolderInput.trim()
-                        isPasting = true
-                        scope.launch {
-                            if (op.cut) {
-                                val copiedUris = mutableListOf<android.net.Uri>()
-                                val needsPromptDelete = mutableListOf<android.net.Uri>()
-                                var movedSilently = 0
-                                op.sources.forEach { uri ->
-                                    val copied = appContainer.copyMediaToFolderUseCase(uri, dest)
-                                    if (copied != null) {
-                                        copiedUris += uri
-                                        val deleted = appContainer.permanentlyDeleteMediaUseCase(uri)
-                                        if (deleted) {
-                                            movedSilently += 1
-                                        } else {
-                                            needsPromptDelete += uri
-                                        }
-                                    }
-                                }
-                                isPasting = false
-                                showPasteDialog = false
-                                when {
-                                    needsPromptDelete.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                                        pendingMoveDeleteCount = copiedUris.size
-                                        pendingMoveDest = dest
-                                        runCatching {
-                                            val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, needsPromptDelete)
-                                            deleteRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
-                                        }.onFailure {
-                                            pendingMoveDeleteCount = 0
-                                            pendingMoveDest = ""
-                                            appContainer.mediaClipboard.clear()
-                                            Toast.makeText(context, "Copied to $dest (original kept)", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                    movedSilently > 0 -> {
-                                        appContainer.mediaClipboard.clear()
-                                        Toast.makeText(context, "Moved $movedSilently item(s) to $dest", Toast.LENGTH_SHORT).show()
-                                        onBack()
-                                    }
-                                    copiedUris.isNotEmpty() -> {
-                                        appContainer.mediaClipboard.clear()
-                                        Toast.makeText(context, "Copied ${copiedUris.size} item(s) to $dest (original kept)", Toast.LENGTH_SHORT).show()
-                                    }
-                                    else -> {
-                                        Toast.makeText(context, "Unable to move file", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            } else {
-                                var succeeded = 0
-                                op.sources.forEach { uri ->
-                                    if (appContainer.copyMediaToFolderUseCase(uri, dest) != null) succeeded += 1
-                                }
-                                isPasting = false
-                                showPasteDialog = false
-                                if (succeeded > 0) {
-                                    appContainer.mediaClipboard.clear()
-                                    Toast.makeText(context, "Copied $succeeded item(s) to $dest", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Unable to copy file", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    },
-                ) {
-                    Text(if (isPasting) "Working…" else if (op.cut) "Move here" else "Copy here")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !isPasting, onClick = { showPasteDialog = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
 }
 
 @Composable
@@ -535,11 +298,7 @@ fun ViewerScreen(
     onEdit: () -> Unit,
     onUseAs: () -> Unit,
     onAddTo: () -> Unit,
-    onCopy: () -> Unit = {},
-    onCut: () -> Unit = {},
-    pasteCount: Int = 0,
-    pasteIsCut: Boolean = false,
-    onPaste: () -> Unit = {},
+    onAddToAlbum: (() -> Unit)? = null,
     onPermanentDelete: () -> Unit = {},
     onBackUpToDrive: (() -> Unit)? = null,
     onToggleVault: (() -> Unit)? = null,
@@ -792,13 +551,15 @@ fun ViewerScreen(
                             )
                         }
                     }
-                    IconButton(onClick = { onEvent(ViewerEvent.ToggleFavorite) }) {
-                        Icon(
-                            imageVector = if (uiState.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (uiState.isFavorite) Color(0xFFFF5252) else Color.White,
-                            modifier = Modifier.graphicsLayer { scaleX = favoriteScale; scaleY = favoriteScale },
-                        )
+                    if (!isArchived && !isInRecycleBin) {
+                        IconButton(onClick = { onEvent(ViewerEvent.ToggleFavorite) }) {
+                            Icon(
+                                imageVector = if (uiState.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Favorite",
+                                tint = if (uiState.isFavorite) Color(0xFFFF5252) else Color.White,
+                                modifier = Modifier.graphicsLayer { scaleX = favoriteScale; scaleY = favoriteScale },
+                            )
+                        }
                     }
                     Box {
                         IconButton(onClick = { overflowExpanded = true }) {
@@ -818,49 +579,16 @@ fun ViewerScreen(
                                 onClick = { overflowExpanded = false; onDetails() },
                                 leadingIcon = { Icon(Icons.Default.Info, null, tint = Color.White) },
                             )
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-                            DropdownMenuItem(
-                                text = { Text("Copy", color = Color.White) },
-                                onClick = { overflowExpanded = false; onCopy() },
-                                leadingIcon = { Icon(Icons.Default.ContentCopy, null, tint = Color.White) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Cut", color = Color.White) },
-                                onClick = { overflowExpanded = false; onCut() },
-                                leadingIcon = { Icon(Icons.Default.ContentCut, null, tint = Color.White) },
-                            )
-                            if (pasteCount > 0) {
-                                DropdownMenuItem(
-                                    text = { Text(if (pasteIsCut) "Paste (Move $pasteCount)" else "Paste (Copy $pasteCount)", color = Color.White) },
-                                    onClick = { overflowExpanded = false; onPaste() },
-                                    leadingIcon = { Icon(Icons.Default.ContentPaste, null, tint = Color.White) },
-                                )
+                            if (!isArchived && !isInRecycleBin) {
+                                onAddToAlbum?.let { callback ->
+                                    DropdownMenuItem(
+                                        text = { Text("Add to album", color = Color.White) },
+                                        onClick = { overflowExpanded = false; callback() },
+                                        leadingIcon = { Icon(Icons.Default.Add, null, tint = Color.White) },
+                                    )
+                                }
                             }
                             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (uiState.isFavorite) "Remove from Favorites" else "Add to Favorites",
-                                        color = Color.White,
-                                    )
-                                },
-                                onClick = {
-                                    overflowExpanded = false
-                                    onEvent(ViewerEvent.ToggleFavorite)
-                                    Toast.makeText(
-                                        context,
-                                        if (uiState.isFavorite) "Removed from Favorites" else "Added to Favorites",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        if (uiState.isFavorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite,
-                                        null,
-                                        tint = Color.White,
-                                    )
-                                },
-                            )
                             DropdownMenuItem(
                                 text = { Text(if (isArchived) "Unarchive" else "Archive", color = Color.White) },
                                 onClick = {
@@ -869,7 +597,7 @@ fun ViewerScreen(
                                         onArchive()
                                     } else {
                                         onEvent(ViewerEvent.Archive)
-                                        Toast.makeText(context, "Moved to Archive", Toast.LENGTH_SHORT).show()
+                                        AppToast.show(context, "Moved to Archive", Toast.LENGTH_SHORT)
                                         onBack()
                                     }
                                 },
@@ -902,7 +630,7 @@ fun ViewerScreen(
                                         onMoveToBin()
                                     } else {
                                         onEvent(ViewerEvent.MoveToRecycleBin)
-                                        Toast.makeText(context, "Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                        AppToast.show(context, "Moved to Recycle Bin", Toast.LENGTH_SHORT)
                                         onBack()
                                     }
                                 },
@@ -984,7 +712,7 @@ fun ViewerScreen(
                                 onMoveToBin()
                             } else {
                                 onEvent(ViewerEvent.MoveToRecycleBin)
-                                Toast.makeText(context, "Moved to Recycle Bin", Toast.LENGTH_SHORT).show()
+                                AppToast.show(context, "Moved to Recycle Bin", Toast.LENGTH_SHORT)
                                 onBack()
                             }
                         },

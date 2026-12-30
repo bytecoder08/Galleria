@@ -1,10 +1,8 @@
 package com.bytecoder.galleria.feature.albums
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.bytecoder.galleria.core.clipboard.MediaClipboard
 import com.bytecoder.galleria.domain.model.MediaItem
 import com.bytecoder.galleria.domain.model.MediaState
 import com.bytecoder.galleria.domain.usecase.GetAlbumMediaUseCase
@@ -27,7 +25,6 @@ class AlbumDetailViewModel(
     private val getCollectionMedia: GetCollectionMediaUseCase,
     private val getAlbumMedia: GetAlbumMediaUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AlbumDetailUiState())
     val uiState: StateFlow<AlbumDetailUiState> = _uiState.asStateFlow()
@@ -51,14 +48,6 @@ class AlbumDetailViewModel(
             }
         }
     }
-
-    fun copyToClipboard(uris: List<Uri>) {
-        mediaClipboard?.copy(uris)
-    }
-
-    fun cutToClipboard(uris: List<Uri>) {
-        mediaClipboard?.cut(uris)
-    }
 }
 
 class AlbumDetailViewModelFactory(
@@ -66,9 +55,8 @@ class AlbumDetailViewModelFactory(
     private val getCollectionMedia: GetCollectionMediaUseCase,
     private val getAlbumMedia: GetAlbumMediaUseCase,
     private val setMediaStateUseCase: SetMediaStateUseCase? = null,
-    private val mediaClipboard: MediaClipboard? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        AlbumDetailViewModel(albumName, getCollectionMedia, getAlbumMedia, setMediaStateUseCase, mediaClipboard) as T
+        AlbumDetailViewModel(albumName, getCollectionMedia, getAlbumMedia, setMediaStateUseCase) as T
 }
